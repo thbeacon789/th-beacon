@@ -366,7 +366,7 @@ describe('formatReportText', () => {
 
   it('首行含週期、結論中文與標題', () => {
     const text = formatReportText(report, { dashboardUrl: null, imageFailed: false })
-    expect(text.split('\n')[0]).toBe('**TH-BEACON 週報 11/23–11/29** · 正常：5/5 服務正常，無待處理事項')
+    expect(text.split('\n')[0]).toBe('**TH-BEACON 週報 11/23–11/29** · OK：5/5 服務正常，無待處理事項')
     expect(text).toContain('長期未處理 0 筆 · 反覆出現 0 筆')
     expect(text).not.toContain('圖片產生失敗')
   })
@@ -379,8 +379,8 @@ describe('formatReportText', () => {
 
   it('verdict 中文對應', () => {
     const crit = buildWeeklyReport(baseInput({ services: [svc('a', 'down')] }))
-    expect(formatReportText(crit, { dashboardUrl: null, imageFailed: false })).toContain('· 異常：')
+    expect(formatReportText(crit, { dashboardUrl: null, imageFailed: false })).toContain('· CRITICAL：')
     const att = buildWeeklyReport(baseInput({ services: [svc('a', 'degraded')] }))
-    expect(formatReportText(att, { dashboardUrl: null, imageFailed: false })).toContain('· 需關注：')
+    expect(formatReportText(att, { dashboardUrl: null, imageFailed: false })).toContain('· WARNING：')
   })
 })

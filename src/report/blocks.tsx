@@ -29,8 +29,8 @@ export function Light({ shape, color, size = 28 }: { shape: Shape; color: string
 }
 
 const SEV_COLOR: Record<Severity, string> = { P0: COLORS.pink, P1: COLORS.yellow, P2: COLORS.lilac }
-const HEALTH_LABEL: Record<HealthStatus, string> = { healthy: '正常', degraded: '降級', down: '中斷' }
-const SEC_LABEL = { ok: '正常', warn: '注意', bad: '異常', unknown: '未知' } as const
+const HEALTH_LABEL: Record<HealthStatus, string> = { healthy: 'HEALTHY', degraded: 'DEGRADED', down: 'DOWN' }
+const SEC_LABEL = { ok: 'OK', warn: 'WARNING', bad: 'CRITICAL', unknown: 'UNKNOWN' } as const
 
 const text = (o: CSSProperties = {}): CSSProperties => ({ display: 'flex', fontFamily: FONT_BODY, color: COLORS.fg, ...o })
 
@@ -98,18 +98,20 @@ function VerdictBlock({ report }: { report: WeeklyReport }) {
 function StatsBlock({ report }: { report: WeeklyReport }) {
   const s = report.stats
   const cells: Array<[string, number, string, string]> = [
-    ['次輪詢失敗', s.pollFailures, s.pollFailures > 0 ? COLORS.pink : COLORS.green, `${s.pollFailureServices} 個服務`],
-    ['新問題', s.newIssues, s.newIssues > 0 ? COLORS.yellow : COLORS.green, ''],
-    ['已解決', s.resolvedIssues, COLORS.green, ''],
-    ['告警', s.alertsSent, s.alertsSent > 0 ? COLORS.yellow : COLORS.fg, ''],
+    ['Poll failures', s.pollFailures, s.pollFailures > 0 ? COLORS.pink : COLORS.green, `${s.pollFailureServices} ${s.pollFailureServices === 1 ? 'service' : 'services'}`],
+    ['New issues', s.newIssues, s.newIssues > 0 ? COLORS.yellow : COLORS.green, ''],
+    ['Resolved', s.resolvedIssues, COLORS.green, ''],
+    ['Alerts', s.alertsSent, s.alertsSent > 0 ? COLORS.yellow : COLORS.fg, ''],
   ]
   return (
     <div style={{ display: 'flex', height: blockHeight({ kind: 'stats' }, report), margin: '0 40px', gap: 16 }}>
       {cells.map(([label, n, color, sub]) => (
         <div key={label} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 6, backgroundColor: COLORS.panel, border: `2px solid ${COLORS.line}` }}>
           <div style={text({ fontFamily: FONT_PIXEL, fontSize: 52, color, lineHeight: 1 })}>{String(n)}</div>
-          <div style={text({ fontSize: 22, color: COLORS.fgMuted })}>{label}</div>
-          {sub !== '' && <div style={text({ fontSize: 16, color: COLORS.fgMuted })}>{sub}</div>}
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, whiteSpace: 'nowrap' }}>
+            <div style={text({ fontSize: 22, color: COLORS.fgMuted })}>{label}</div>
+            {sub !== '' && <div style={text({ fontSize: 16, color: COLORS.fgMuted })}>{`· ${sub}`}</div>}
+          </div>
         </div>
       ))}
     </div>

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { paginateReport, PAGE_WIDTH } from '@/core/weekly-report-pages'
-import { renderReportPage } from '@/report/render'
+import { RENDER_SCALE, renderReportPage } from '@/report/render'
 import { issueRow, makeReport, manyRows } from './fixtures'
 
 const SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
@@ -23,10 +23,10 @@ function expectPng(png: Uint8Array, width: number, height: number) {
 }
 
 describe('renderReportPage', () => {
-  it('單頁報告輸出 1200 x page.height 的 PNG', async () => {
+  it('單頁報告輸出 (1200 x page.height) × RENDER_SCALE 的 PNG', async () => {
     const { out, dir } = await renderAll()
     expect(out).toHaveLength(1)
-    for (const { page, png } of out) expectPng(png, PAGE_WIDTH, page.height)
+    for (const { page, png } of out) expectPng(png, PAGE_WIDTH * RENDER_SCALE, page.height * RENDER_SCALE)
     if (dir) { mkdirSync(dir, { recursive: true }); out.forEach((o, i) => writeFileSync(path.join(dir, `single-${i}.png`), o.png)) }
   }, 30000)
 
@@ -34,7 +34,7 @@ describe('renderReportPage', () => {
     const report = makeReport({ longStanding: manyRows(60), recurring: manyRows(30) })
     const { out, dir } = await renderAll(report)
     expect(out.length).toBeGreaterThan(1)
-    for (const { page, png } of out) expectPng(png, PAGE_WIDTH, page.height)
+    for (const { page, png } of out) expectPng(png, PAGE_WIDTH * RENDER_SCALE, page.height * RENDER_SCALE)
     if (dir) { mkdirSync(dir, { recursive: true }); out.forEach((o, i) => writeFileSync(path.join(dir, `multi-${i}.png`), o.png)) }
   }, 60000)
 
@@ -48,7 +48,7 @@ describe('renderReportPage', () => {
       longStanding: [base.longStanding[1]], recurring: [],
     })
     const { out, dir } = await renderAll(report)
-    for (const { page, png } of out) expectPng(png, PAGE_WIDTH, page.height)
+    for (const { page, png } of out) expectPng(png, PAGE_WIDTH * RENDER_SCALE, page.height * RENDER_SCALE)
     if (dir) { mkdirSync(dir, { recursive: true }); out.forEach((o, i) => writeFileSync(path.join(dir, `ok-${i}.png`), o.png)) }
   }, 30000)
 
@@ -56,7 +56,7 @@ describe('renderReportPage', () => {
     const report = makeReport()
     const page = paginateReport(report)[0]
     const png = await renderReportPage(report, page, { dashboardUrl: null })
-    expectPng(png, PAGE_WIDTH, page.height)
+    expectPng(png, PAGE_WIDTH * RENDER_SCALE, page.height * RENDER_SCALE)
   }, 30000)
 
   it('八項原因的 critical 標題不溢出，且含從未掃描列與 discord 確認者', async () => {
@@ -69,7 +69,7 @@ describe('renderReportPage', () => {
       longStanding: [issueRow(1, { severity: 'P0', acknowledgedBy: 'discord:585123456789012345', reopenCount: 2 }), ...base.longStanding.slice(1)],
     })
     const { out, dir } = await renderAll(report)
-    for (const { page, png } of out) expectPng(png, PAGE_WIDTH, page.height)
+    for (const { page, png } of out) expectPng(png, PAGE_WIDTH * RENDER_SCALE, page.height * RENDER_SCALE)
     if (dir) { mkdirSync(dir, { recursive: true }); out.forEach((o, i) => writeFileSync(path.join(dir, `critical-${i}.png`), o.png)) }
   }, 30000)
 })
