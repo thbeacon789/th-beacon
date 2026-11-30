@@ -69,6 +69,8 @@ export interface WeeklyReport {
   window: ReportWindow
   generatedAt: string
   verdict: ReportVerdict
+  /** 0–100，必落在 verdict 對應區間（SCORE_BAND），避免「CRITICAL 卻滿分」 */
+  score: number
   headline: string
   stats: { pollFailures: number; pollFailureServices: number; newIssues: number; resolvedIssues: number; alertsSent: number }
   services: Array<{ name: string; health: HealthStatus; pollFailures: number; openIssues: number }>
@@ -206,26 +208,27 @@ export function buildWeeklyReport(input: WeeklyReportInput): WeeklyReport {
   if (verdict === 'ok') {
     const total = input.services.length
     headline = longStanding.length > 0
-      ? `${total}/${total} 服務正常 · 另有 ${longStanding.length} 筆既有待處理`
-      : `${total}/${total} 服務正常，無待處理事項`
+      ? `${total}/${total} services healthy · ${longStanding.length} existing open ${plural(longStanding.length, 'item')}`
+      : `${total}/${total} services healthy, nothing pending`
   } else {
     const reasons: Array<[number, string]> = [
-      [downCount, `${downCount} 個服務異常`],
-      [degradedCount, `${degradedCount} 個服務降級`],
-      [p0Count, `${p0Count} 筆未解 P0`],
-      [securityBadCount, `資安異常 ${securityBadCount} 個服務`],
-      [recurringCount, `${recurringCount} 筆反覆出現`],
-      [newLongCount, `${newLongCount} 筆本週新進長期未處理`],
-      [newSecurityFindings, `${newSecurityFindings} 筆新資安發現`],
-      [staleCount, `資安掃描過期 ${staleCount} 個服務`],
+      [downCount, `${downCount} ${plural(downCount, 'service')} down`],
+      [degradedCount, `${degradedCount} ${plural(degradedCount, 'service')} degraded`],
+      [p0Count, `${p0Count} open P0`],
+      [securityBadCount, `security critical on ${securityBadCount} ${plural(securityBadCount, 'service')}`],
+      [recurringCount, `${recurringCount} recurring`],
+      [newLongCount, `${newLongCount} newly long-standing`],
+      [newSecurityFindings, `${newSecurityFindings} new security ${plural(newSecurityFindings, 'finding')}`],
+      [staleCount, `stale security scan on ${staleCount} ${plural(staleCount, 'service')}`],
     ]
-    headline = reasons.filter(([n]) => n > 0).map(([, text]) => text).join('、')
+    headline = reasons.filter(([n]) => n > 0).map(([, text]) => text).join(', ')
   }
 
   return {
     window,
     generatedAt: now.toISOString(),
     verdict,
+    score: reportScore(verdict, services, security),
     headline,
     stats: {
       pollFailures,
@@ -239,6 +242,33 @@ export function buildWeeklyReport(input: WeeklyReportInput): WeeklyReport {
     longStanding,
     recurring,
   }
+}
+
+const plural = (n: number, word: string) => (n === 1 ? word : `${word}s`)
+
+/** 各判定的分數區間：分數一定落在判定對應的區段，大字與儀表不會互相矛盾 */
+export const SCORE_BAND: Record<ReportVerdict, readonly [number, number]> = { ok: [80, 100], attention: [50, 79], critical: [0, 49] }
+const HEALTH_POINTS: Record<HealthStatus, number> = { healthy: 100, degraded: 50, down: 0 }
+const SECURITY_POINTS: Record<OverallStatus, number> = { ok: 100, warn: 70, bad: 30, unknown: 100 }
+
+/**
+ * 週報分數：每個服務取「健康度、資安」較差者，全部平均成 raw（0–100），
+ * 再線性映射進 verdict 的區間。從未掃描（note='none'）的資安不扣分。
+ */
+export function reportScore(
+  verdict: ReportVerdict,
+  services: ReadonlyArray<{ name: string; health: HealthStatus }>,
+  security: ReadonlyArray<{ serviceName: string; status: OverallStatus; note: 'stale' | 'none' | null }>,
+): number {
+  const sec = new Map(security.map((s) => [s.serviceName, s]))
+  const points = services.map((s) => {
+    const row = sec.get(s.name)
+    const secPts = row && row.note !== 'none' ? SECURITY_POINTS[row.status] : 100
+    return Math.min(HEALTH_POINTS[s.health], secPts)
+  })
+  const raw = points.length === 0 ? 100 : points.reduce((a, b) => a + b, 0) / points.length
+  const [lo, hi] = SCORE_BAND[verdict]
+  return Math.round(lo + (raw * (hi - lo)) / 100)
 }
 
 export const VERDICT_LABEL: Record<ReportVerdict, string> = { ok: 'OK', attention: 'WARNING', critical: 'CRITICAL' }

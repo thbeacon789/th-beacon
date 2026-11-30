@@ -5,6 +5,8 @@ import {
   toOneLine,
   buildWeeklyReport,
   formatReportText,
+  reportScore,
+  SCORE_BAND,
   type WeeklyReportInput,
 } from '@/core/weekly-report'
 
@@ -97,19 +99,19 @@ describe('verdict', () => {
   it('全無項目 → ok', () => {
     const r = buildWeeklyReport(baseInput())
     expect(r.verdict).toBe('ok')
-    expect(r.headline).toBe('5/5 服務正常，無待處理事項')
+    expect(r.headline).toBe('5/5 services healthy, nothing pending')
   })
 
   it('服務 down → critical', () => {
     const r = buildWeeklyReport(baseInput({ services: [svc('a', 'down'), ...fiveServices.slice(1).map((i) => svc(i))] }))
     expect(r.verdict).toBe('critical')
-    expect(r.headline).toBe('1 個服務異常')
+    expect(r.headline).toBe('1 service down')
   })
 
   it('acknowledged 的 P0 → critical', () => {
     const r = buildWeeklyReport(baseInput({ issues: [issue({ severity: 'P0', status: 'acknowledged', acknowledgedBy: 'x' })] }))
     expect(r.verdict).toBe('critical')
-    expect(r.headline).toContain('1 筆未解 P0')
+    expect(r.headline).toContain('1 open P0')
   })
 
   it('已解決的 P0 不算 critical', () => {
@@ -121,7 +123,7 @@ describe('verdict', () => {
     const rows = fiveServices.map((id, i) => ({ serviceId: id, overall: i === 0 ? ('bad' as const) : ('ok' as const), stale: false }))
     const r = buildWeeklyReport(baseInput({ securityRows: rows }))
     expect(r.verdict).toBe('critical')
-    expect(r.headline).toBe('資安異常 1 個服務')
+    expect(r.headline).toBe('security critical on 1 service')
   })
 
   it('degraded → attention，與本週新進長期未處理以「、」串接', () => {
@@ -130,13 +132,13 @@ describe('verdict', () => {
       issues: [issue({ firstSeen: iso(winStart - 7 * DAY + HOUR) })],
     }))
     expect(r.verdict).toBe('attention')
-    expect(r.headline).toBe('1 個服務降級、1 筆本週新進長期未處理')
+    expect(r.headline).toBe('1 service degraded, 1 newly long-standing')
   })
 
   it('反覆出現 → attention', () => {
     const r = buildWeeklyReport(baseInput({ issues: [issue({ reopenCount: 2, lastSeen: iso(winStart + DAY), incidentFirstSeen: iso(winStart + DAY) })] }))
     expect(r.verdict).toBe('attention')
-    expect(r.headline).toContain('1 筆反覆出現')
+    expect(r.headline).toContain('1 recurring')
   })
 
   it('本週新進長期未處理 → attention；既有項 → 仍為 ok', () => {
@@ -146,14 +148,14 @@ describe('verdict', () => {
 
     const old = buildWeeklyReport(baseInput({ issues: [issue({ firstSeen: iso(winStart - 30 * DAY) })] }))
     expect(old.verdict).toBe('ok')
-    expect(old.headline).toBe('5/5 服務正常 · 另有 1 筆既有待處理')
+    expect(old.headline).toBe('5/5 services healthy · 1 existing open item')
     expect(old.longStanding[0]).toMatchObject({ isNew: false })
   })
 
   it('窗內新出現的 medium finding → attention', () => {
     const r = buildWeeklyReport(baseInput({ securityFindings: [finding({ severity: 'medium', firstSeenAt: iso(winStart + DAY) })] }))
     expect(r.verdict).toBe('attention')
-    expect(r.headline).toBe('1 筆新資安發現')
+    expect(r.headline).toBe('1 new security finding')
   })
 
   it('窗內新出現的 low finding 不影響結論', () => {
@@ -165,14 +167,14 @@ describe('verdict', () => {
     const rows = fiveServices.map((id, i) => ({ serviceId: id, overall: i === 0 ? ('unknown' as const) : ('ok' as const), stale: i === 0 }))
     const r = buildWeeklyReport(baseInput({ securityRows: rows }))
     expect(r.verdict).toBe('attention')
-    expect(r.headline).toBe('資安掃描過期 1 個服務')
+    expect(r.headline).toBe('stale security scan on 1 service')
     expect(r.security[0]).toMatchObject({ status: 'unknown', note: 'stale' })
   })
 
   it('完全沒有掃描列（從未掃描）→ 不影響結論與標題，status=unknown、note=none', () => {
     const r = buildWeeklyReport(baseInput({ securityRows: fiveServices.slice(1).map((id) => ({ serviceId: id, overall: 'ok' as const, stale: false })) }))
     expect(r.verdict).toBe('ok')
-    expect(r.headline).toBe('5/5 服務正常，無待處理事項')
+    expect(r.headline).toBe('5/5 services healthy, nothing pending')
     expect(r.security[0]).toMatchObject({ serviceName: 'a', status: 'unknown', note: 'none' })
   })
 
@@ -188,7 +190,7 @@ describe('verdict', () => {
       securityFindings: [finding({ severity: 'high', firstSeenAt: iso(winStart + DAY) })],
     }))
     expect(r.headline).toBe(
-      '1 個服務異常、1 個服務降級、1 筆未解 P0、資安異常 1 個服務、1 筆反覆出現、1 筆本週新進長期未處理、1 筆新資安發現、資安掃描過期 1 個服務',
+      '1 service down, 1 service degraded, 1 open P0, security critical on 1 service, 1 recurring, 1 newly long-standing, 1 new security finding, stale security scan on 1 service',
     )
   })
 })
@@ -366,7 +368,7 @@ describe('formatReportText', () => {
 
   it('首行含週期、結論中文與標題', () => {
     const text = formatReportText(report, { dashboardUrl: null, imageFailed: false })
-    expect(text.split('\n')[0]).toBe('**TH-BEACON 週報 11/23–11/29** · OK：5/5 服務正常，無待處理事項')
+    expect(text.split('\n')[0]).toBe('**TH-BEACON 週報 11/23–11/29** · OK：5/5 services healthy, nothing pending')
     expect(text).toContain('長期未處理 0 筆 · 反覆出現 0 筆')
     expect(text).not.toContain('圖片產生失敗')
   })
@@ -382,5 +384,52 @@ describe('formatReportText', () => {
     expect(formatReportText(crit, { dashboardUrl: null, imageFailed: false })).toContain('· CRITICAL：')
     const att = buildWeeklyReport(baseInput({ services: [svc('a', 'degraded')] }))
     expect(formatReportText(att, { dashboardUrl: null, imageFailed: false })).toContain('· WARNING：')
+  })
+})
+
+describe('reportScore', () => {
+  const svc = (name: string, health: 'healthy' | 'degraded' | 'down') => ({ name, health })
+  const sec = (serviceName: string, status: 'ok' | 'warn' | 'bad' | 'unknown', note: 'stale' | 'none' | null = null) => ({ serviceName, status, note })
+
+  it('全部健康且資安正常 → ok 滿分 100', () => {
+    expect(reportScore('ok', [svc('a', 'healthy'), svc('b', 'healthy')], [sec('a', 'ok')])).toBe(100)
+  })
+
+  it('資安異常會扣分：4 健康 + 1 資安 bad → raw 86，critical 區間映射為 42', () => {
+    const services = ['a', 'b', 'c', 'd', 'e'].map((n) => svc(n, 'healthy'))
+    expect(reportScore('critical', services, [sec('a', 'bad')])).toBe(42)
+  })
+
+  it('從未掃描（none）的資安不扣分', () => {
+    expect(reportScore('ok', [svc('a', 'healthy')], [sec('a', 'unknown', 'none')])).toBe(100)
+    expect(reportScore('ok', [svc('a', 'healthy')], [sec('a', 'bad', 'none')])).toBe(100)
+  })
+
+  it('同一服務取健康度與資安較差者', () => {
+    // down(0) 與 warn(70) 取 0；另一個 healthy 100 → raw 50 → attention 50+14.5 → 65
+    expect(reportScore('attention', [svc('a', 'down'), svc('b', 'healthy')], [sec('a', 'warn')])).toBe(65)
+  })
+
+  it('分數必落在 verdict 的區間內（CRITICAL 不會滿分）', () => {
+    for (const verdict of ['ok', 'attention', 'critical'] as const) {
+      const [lo, hi] = SCORE_BAND[verdict]
+      for (const health of ['healthy', 'degraded', 'down'] as const) {
+        const s = reportScore(verdict, [svc('a', health)], [])
+        expect(s).toBeGreaterThanOrEqual(lo)
+        expect(s).toBeLessThanOrEqual(hi)
+      }
+    }
+    expect(reportScore('critical', [svc('a', 'healthy')], [])).toBe(49)
+  })
+
+  it('沒有服務時以 raw 100 計', () => {
+    expect(reportScore('ok', [], [])).toBe(100)
+  })
+
+  it('buildWeeklyReport 輸出 score 且與 verdict 區間一致', () => {
+    const r = buildWeeklyReport(baseInput())
+    const [lo, hi] = SCORE_BAND[r.verdict]
+    expect(r.score).toBeGreaterThanOrEqual(lo)
+    expect(r.score).toBeLessThanOrEqual(hi)
   })
 })

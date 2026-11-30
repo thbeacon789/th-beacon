@@ -15,7 +15,8 @@ export function makeReport(over: Partial<WeeklyReport> = {}): WeeklyReport {
     window: { start: new Date('2026-11-16T16:00:00Z'), end: new Date('2026-11-23T16:00:00Z'), label: '11/17–11/23' },
     generatedAt: '2026-11-24T01:12:00Z',
     verdict: 'attention',
-    headline: '4/5 服務正常 · 1 項需關注',
+    score: 62,
+    headline: '1 service degraded, 1 recurring',
     stats: { pollFailures: 2, pollFailureServices: 1, newIssues: 3, resolvedIssues: 1, alertsSent: 2 },
     services: [
       { name: 'altinvest', health: 'healthy', pollFailures: 0, openIssues: 0 },

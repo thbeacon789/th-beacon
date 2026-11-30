@@ -18,7 +18,6 @@ export const COLORS = {
   fgMuted: 'rgba(255, 255, 255, 0.72)',
 } as const
 
-export const GAUGE_GRADIENT = 'linear-gradient(90deg, #ff7db2, #ffd561, #82ff9a)'
 
 export const HEALTH_COLOR: Record<HealthStatus, string> = {
   healthy: COLORS.green,

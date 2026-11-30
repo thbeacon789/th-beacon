@@ -23,7 +23,7 @@ export async function renderReportPage(
   opts: { dashboardUrl: string | null },
 ): Promise<Uint8Array> {
   const fonts = await getReportFonts()
-  const footer = [`產生時間 ${taipeiStamp(report.generatedAt)}（台北）`, `${page.index + 1}/${page.total}`, opts.dashboardUrl]
+  const footer = [`Generated ${taipeiStamp(report.generatedAt)} (Taipei)`, `${page.index + 1}/${page.total}`, opts.dashboardUrl]
     .filter(Boolean)
     .join(' · ')
   const jsx = (

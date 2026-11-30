@@ -13,7 +13,7 @@ function makeReport(opts: { services?: number; long?: number; recurring?: number
   return {
     window: { start: new Date(0), end: new Date(0), label: '01/01–01/07' },
     generatedAt: new Date(0).toISOString(),
-    verdict: 'ok', headline: 'ok',
+    verdict: 'ok', score: 100, headline: 'ok',
     stats: { pollFailures: 0, pollFailureServices: 0, newIssues: 0, resolvedIssues: 0, alertsSent: 0 },
     services: Array.from({ length: n }, (_, i) => ({ name: `s${i}`, health: 'healthy' as const, pollFailures: 0, openIssues: 0 })),
     security: Array.from({ length: n }, (_, i) => ({

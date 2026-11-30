@@ -41,7 +41,7 @@ describe('renderReportPage', () => {
   it('ok 報告（全部正常、單筆長期未處理）也能渲染', async () => {
     const base = makeReport()
     const report = makeReport({
-      verdict: 'ok', headline: '5/5 服務正常 · 另有 1 筆既有待處理',
+      verdict: 'ok', headline: '5/5 services healthy · 1 existing open item',
       stats: { pollFailures: 0, pollFailureServices: 0, newIssues: 0, resolvedIssues: 0, alertsSent: 0 },
       services: base.services.map((s) => ({ ...s, health: 'healthy' as const, openIssues: 0, pollFailures: 0 })),
       security: base.security.slice(0, 2).map((s) => ({ ...s, status: 'ok' as const, openFindings: { high: 0, medium: 0, low: 0 } })),
@@ -63,7 +63,7 @@ describe('renderReportPage', () => {
     const base = makeReport()
     const report = makeReport({
       verdict: 'critical',
-      headline: '1 個服務異常、1 個服務降級、2 筆未解 P0、資安異常 1 個服務、3 筆反覆出現、4 筆本週新進長期未處理、5 筆新資安發現、資安掃描過期 2 個服務',
+      headline: '1 service down, 1 service degraded, 2 open P0, security critical on 1 service, 3 recurring, 4 newly long-standing, 5 new security findings, stale security scan on 2 services',
       stats: { pollFailures: 14, pollFailureServices: 3, newIssues: 3, resolvedIssues: 1, alertsSent: 2 },
       services: base.services.map((s, i) => ({ ...s, pollFailures: i === 3 ? 14 : 0 })),
       longStanding: [issueRow(1, { severity: 'P0', acknowledgedBy: 'discord:585123456789012345', reopenCount: 2 }), ...base.longStanding.slice(1)],

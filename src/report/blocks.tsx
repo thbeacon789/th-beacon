@@ -5,7 +5,7 @@ import { LAYOUT, blockHeight, type ReportBlock } from '@/core/weekly-report-page
 import type { HealthStatus, Severity } from '@/core/types'
 import type { FindingSeverity } from '@/core/security/types'
 import {
-  COLORS, FONT_BODY, FONT_PIXEL, FONT_TITLE, GAUGE_GRADIENT, HEALTH_COLOR, HEALTH_SHAPE,
+  COLORS, FONT_BODY, FONT_PIXEL, FONT_TITLE, HEALTH_COLOR, HEALTH_SHAPE,
   SECURITY_COLOR, SECURITY_SHAPE,
 } from './tokens'
 
@@ -62,7 +62,7 @@ export function Header({ report, index, total }: { report: WeeklyReport; index: 
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: LAYOUT.header, borderBottom: `2px solid ${COLORS.lineStrong}`, backgroundColor: COLORS.sunken, padding: '0 40px' }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 20 }}>
-        <div style={text({ fontFamily: FONT_TITLE, fontSize: 38, fontWeight: 700, color: COLORS.gold, letterSpacing: 2 })}>TH-BEACON 週報</div>
+        <div style={text({ fontFamily: FONT_TITLE, fontSize: 38, fontWeight: 700, color: COLORS.gold, letterSpacing: 2 })}>TH-BEACON WEEKLY</div>
         <div style={text({ fontFamily: FONT_PIXEL, fontSize: 28, color: COLORS.lilac })}>{report.window.label}</div>
       </div>
       <div style={text({ fontFamily: FONT_PIXEL, fontSize: 28, color: COLORS.lilac })}>{`${index + 1}/${total}`}</div>
@@ -71,22 +71,39 @@ export function Header({ report, index, total }: { report: WeeklyReport; index: 
 }
 
 const VERDICT_COLOR: Record<WeeklyReport['verdict'], string> = { ok: COLORS.green, attention: COLORS.yellow, critical: COLORS.pink }
-const SCORE: Record<HealthStatus, number> = { healthy: 100, degraded: 50, down: 0 }
+
+/** 半圓彩虹儀表：弧線與指針同 src/web/health-gauge.tsx（viewBox 189×92，指針繞底部中心旋轉） */
+function Gauge({ score, color, width }: { score: number; color: string; width: number }) {
+  const height = Math.round((width * 92) / 189)
+  const angle = (score / 100) * 180 - 90
+  return (
+    <div style={{ display: 'flex', position: 'relative', width, height }}>
+      <svg width={width} height={height} viewBox="0 0 189 92">
+        <defs>
+          <linearGradient id="gauge-scale" x1="0" y1="45.82" x2="189" y2="45.82" gradientUnits="userSpaceOnUse">
+            <stop stopColor="#ff7db2" />
+            <stop offset="0.5" stopColor="#ffd561" />
+            <stop offset="1" stopColor="#82ff9a" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M94.5 17.18C136.91 17.18 171.28 50.51 171.28 91.63H189C189 41.03 146.69 0 94.5 0C42.31 0 0 41.03 0 91.64H17.72C17.72 50.52 52.09 17.18 94.5 17.18Z"
+          fill="url(#gauge-scale)"
+        />
+        <polygon points="94.5,18 88.4,30.2 100.6,30.2" fill={COLORS.lilac} transform={`rotate(${angle} 94.5 91.64)`} />
+      </svg>
+      <div style={text({ position: 'absolute', left: 0, bottom: -4, width, justifyContent: 'center', fontFamily: FONT_PIXEL, fontSize: 48, color, lineHeight: 1 })}>
+        {String(score)}
+      </div>
+    </div>
+  )
+}
 
 function VerdictBlock({ report }: { report: WeeklyReport }) {
   const v = { label: VERDICT_LABEL[report.verdict], color: VERDICT_COLOR[report.verdict] }
-  const n = report.services.length
-  const score = n === 0 ? 100 : Math.round(report.services.reduce((s, x) => s + SCORE[x.health], 0) / n)
-  const barW = 300
   return (
     <div style={{ display: 'flex', alignItems: 'center', height: blockHeight({ kind: 'verdict' }, report), padding: '0 40px', gap: 40, backgroundColor: COLORS.panel, border: `2px solid ${COLORS.line}`, margin: '0 40px' }}>
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: barW, gap: 10 }}>
-        <div style={text({ fontFamily: FONT_PIXEL, fontSize: 44, color: v.color })}>{String(score)}</div>
-        <div style={{ display: 'flex', position: 'relative', width: barW, height: 44 }}>
-          <div style={{ display: 'flex', position: 'absolute', left: 0, top: 18, width: barW, height: 14, backgroundImage: GAUGE_GRADIENT }} />
-          <div style={{ display: 'flex', position: 'absolute', left: Math.round((score / 100) * (barW - 16)), top: 0, width: 0, height: 0, borderLeft: '8px solid transparent', borderRight: '8px solid transparent', borderTop: `18px solid ${COLORS.lilac}` }} />
-        </div>
-      </div>
+      <Gauge score={report.score} color={v.color} width={280} />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, flex: 1 }}>
         <div style={text({ fontFamily: FONT_PIXEL, fontSize: 64, color: v.color, lineHeight: 1 })}>{v.label}</div>
         <div style={text({ fontSize: report.headline.length > 40 ? 20 : 24, color: COLORS.fgMuted, lineClamp: 3, lineHeight: 1.3 })}>{report.headline}</div>
@@ -121,15 +138,15 @@ function StatsBlock({ report }: { report: WeeklyReport }) {
 function ServicesBlock({ report }: { report: WeeklyReport }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: blockHeight({ kind: 'services' }, report), margin: '0 40px' }}>
-      <SectionTitle label="服務" />
+      <SectionTitle label="Services" />
       <div style={{ display: 'flex', flexWrap: 'wrap', width: 1120 }}>
         {report.services.map((s) => (
           <div key={s.name} style={{ ...row, height: LAYOUT.serviceRow, width: 560 }}>
             <Light shape={HEALTH_SHAPE[s.health]} color={HEALTH_COLOR[s.health]} />
             <div style={text({ fontSize: 22, fontWeight: 700, maxWidth: 300, flexShrink: 1, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' })}>{s.name}</div>
             <div style={text({ fontSize: 18, color: HEALTH_COLOR[s.health] })}>{HEALTH_LABEL[s.health]}</div>
-            {s.pollFailures > 0 && <div style={text({ fontSize: 18, color: COLORS.pink, flexShrink: 0, whiteSpace: 'nowrap' })}>{`本週失敗 ${s.pollFailures} 次`}</div>}
-            {s.openIssues > 0 && <div style={text({ fontSize: 18, color: COLORS.fgMuted })}>{`${s.openIssues} 件未解`}</div>}
+            {s.pollFailures > 0 && <div style={text({ fontSize: 18, color: COLORS.pink, flexShrink: 0, whiteSpace: 'nowrap' })}>{`${s.pollFailures} ${s.pollFailures === 1 ? 'failure' : 'failures'} this week`}</div>}
+            {s.openIssues > 0 && <div style={text({ fontSize: 18, color: COLORS.fgMuted })}>{`${s.openIssues} open`}</div>}
           </div>
         ))}
       </div>
@@ -140,18 +157,18 @@ function ServicesBlock({ report }: { report: WeeklyReport }) {
 function SecurityBlock({ report }: { report: WeeklyReport }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: blockHeight({ kind: 'security' }, report), margin: '0 40px' }}>
-      <SectionTitle label="資安" />
+      <SectionTitle label="Security" />
       {report.security.map((s) => {
         const f = s.openFindings
         // 明細數量只在非 ok 的服務顯示（spec §6.6）
         const parts = s.status === 'ok' ? [] : (['high', 'medium', 'low'] as FindingSeverity[]).filter((k) => f[k] > 0).map((k) => `${f[k]} ${k}`)
         const never = s.note === 'none'
-        const note = s.note === 'stale' ? '資料過期' : ''
+        const note = s.note === 'stale' ? 'stale data' : ''
         return (
           <div key={s.serviceName} style={row}>
             <Light shape={never ? 'none' : s.status === 'unknown' ? 'unknown' : SECURITY_SHAPE[s.status]} color={never ? COLORS.fgMuted : SECURITY_COLOR[s.status]} />
             <div style={text({ fontSize: 22, fontWeight: 700, width: 240, flexShrink: 0, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' })}>{s.serviceName}</div>
-            <div style={text({ fontSize: 18, color: never ? COLORS.fgMuted : SECURITY_COLOR[s.status], flexShrink: 0, whiteSpace: 'nowrap' })}>{never ? '未納入資安掃描' : SEC_LABEL[s.status]}</div>
+            <div style={text({ fontSize: 18, color: never ? COLORS.fgMuted : SECURITY_COLOR[s.status], flexShrink: 0, whiteSpace: 'nowrap' })}>{never ? 'Not scanned' : SEC_LABEL[s.status]}</div>
             <div style={text({ fontSize: 18, color: COLORS.fgMuted, flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' })}>{[parts.join('／'), note].filter(Boolean).join(' · ')}</div>
           </div>
         )
@@ -167,12 +184,12 @@ function IssueLine({ r, showReopen }: { r: IssueRow; showReopen: boolean }) {
       <div style={{ display: 'flex', width: 52, flexShrink: 0 }}><Badge label={r.severity} color={SEV_COLOR[r.severity]} solid /></div>
       <div style={text({ fontSize: 20, fontWeight: 700, width: 190, flexShrink: 0, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' })}>{r.serviceName}</div>
       <div style={text({ fontSize: 20, color: COLORS.fgMuted, flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' })}>{toOneLine(r.message, 48)}</div>
-      {r.acknowledgedBy && <Badge label={r.acknowledgedBy.startsWith('discord:') ? '已確認' : `已確認 · ${toOneLine(r.acknowledgedBy, 12)}`} color={COLORS.lilac} />}
-      {recurring && <div style={text({ fontSize: 18, color: COLORS.yellow, flexShrink: 0 })}>{`重開 ${r.reopenCount} 次`}</div>}
-      {recurring && <div style={text({ fontSize: 18, color: r.status === 'resolved' ? COLORS.green : COLORS.pink, flexShrink: 0 })}>{r.status === 'resolved' ? '已再次解決' : '仍未解'}</div>}
+      {r.acknowledgedBy && <Badge label={r.acknowledgedBy.startsWith('discord:') ? 'ACK' : `ACK · ${toOneLine(r.acknowledgedBy, 12)}`} color={COLORS.lilac} />}
+      {recurring && <div style={text({ fontSize: 18, color: COLORS.yellow, flexShrink: 0 })}>{`Reopened ×${r.reopenCount}`}</div>}
+      {recurring && <div style={text({ fontSize: 18, color: r.status === 'resolved' ? COLORS.green : COLORS.pink, flexShrink: 0 })}>{r.status === 'resolved' ? 'Resolved again' : 'Still open'}</div>}
       {r.isNew && <Badge label="NEW" color={COLORS.green} solid />}
-      <div style={text({ fontFamily: FONT_PIXEL, fontSize: 22, color: COLORS.gold, flexShrink: 0 })}>{`${r.daysOpen} 天`}</div>
-      <div style={text({ fontFamily: FONT_PIXEL, fontSize: 22, color: COLORS.lilac, flexShrink: 0 })}>{`累計 ×${r.count}`}</div>
+      <div style={text({ fontFamily: FONT_PIXEL, fontSize: 22, color: COLORS.gold, flexShrink: 0 })}>{`${r.daysOpen}d`}</div>
+      <div style={text({ fontFamily: FONT_PIXEL, fontSize: 22, color: COLORS.lilac, flexShrink: 0 })}>{`Total ×${r.count}`}</div>
     </div>
   )
 }
@@ -181,21 +198,21 @@ function SecurityLine({ r }: { r: SecurityGroupRow }) {
   const parts = (['high', 'medium', 'low'] as FindingSeverity[]).filter((k) => r.counts[k] > 0).map((k) => `${r.counts[k]} ${k}`)
   return (
     <div style={row}>
-      <Badge label="資安" color={COLORS.lilac} />
-      <div style={text({ fontSize: 20, flex: 1, overflow: 'hidden', whiteSpace: 'nowrap' })}>{`${r.serviceName}：${parts.join('／')}，最久 ${r.oldestDays} 天`}</div>
+      <Badge label="SEC" color={COLORS.lilac} />
+      <div style={text({ fontSize: 20, flex: 1, overflow: 'hidden', whiteSpace: 'nowrap' })}>{`${r.serviceName}: ${parts.join(' / ')} · oldest ${r.oldestDays}d`}</div>
       {r.isNew && <Badge label="NEW" color={COLORS.green} solid />}
     </div>
   )
 }
 
 function ListBlock({ block, report }: { block: Extract<ReportBlock, { kind: 'list' }>; report: WeeklyReport }) {
-  const base = block.list === 'longStanding' ? '長期未處理' : '反覆出現'
+  const base = block.list === 'longStanding' ? 'Long-standing' : 'Recurring'
   const total = (block.list === 'longStanding' ? report.longStanding : report.recurring).length
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: blockHeight(block, report), margin: '0 40px' }}>
-      <SectionTitle label={block.continued ? `${base}（續）` : base} count={total} />
+      <SectionTitle label={block.continued ? `${base} (cont.)` : base} count={total} />
       {block.rows.length === 0
-        ? <div style={{ ...row }}><div style={text({ fontSize: 20, color: COLORS.fgMuted })}>本週無</div></div>
+        ? <div style={{ ...row }}><div style={text({ fontSize: 20, color: COLORS.fgMuted })}>None this week</div></div>
         : block.rows.map((r: ListRow, i) => (r.kind === 'issue' ? <IssueLine key={i} r={r} showReopen={block.list === 'recurring'} /> : <SecurityLine key={i} r={r} />))}
     </div>
   )
@@ -204,7 +221,7 @@ function ListBlock({ block, report }: { block: Extract<ReportBlock, { kind: 'lis
 function OverflowBlock({ remaining, report }: { remaining: number; report: WeeklyReport }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: blockHeight({ kind: 'overflow', remaining }, report), margin: '0 40px', border: `2px dashed ${COLORS.lineStrong}` }}>
-      <div style={text({ fontSize: 20, color: COLORS.yellow })}>{`另有 ${remaining} 筆，詳見 dashboard`}</div>
+      <div style={text({ fontSize: 20, color: COLORS.yellow })}>{`${remaining} more, see dashboard`}</div>
     </div>
   )
 }
