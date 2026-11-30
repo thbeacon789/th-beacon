@@ -50,7 +50,20 @@ export interface Evaluation { check: CheckResult; findings: Finding[] }
 /** 映像檔相依套件漏洞（osv-scanner）的嚴重度；unscored＝來源沒有給等級 */
 export type DepSeverity = 'critical' | 'high' | 'moderate' | 'low' | 'unscored'
 export interface DepCounts { critical: number; high: number; moderate: number; low: number; unscored: number }
-export interface DepPackage { name: string; version: string; ecosystem: string; severity: DepSeverity; ids: string[] }
+export interface DepPackage {
+  name: string
+  version: string
+  ecosystem: string
+  severity: DepSeverity
+  ids: string[]
+  /**
+   * 升到此版本可修正所有「已知有修正」的漏洞（OSV affected 範圍的 fixed 事件）。
+   * null＝沒有任何漏洞有修正版本；undefined＝舊快照（本欄位上線前）沒有記錄。
+   */
+  fixed?: string | null
+  /** true＝部分漏洞沒有修正版本，升到 fixed 仍無法全部修正 */
+  fixPartial?: boolean
+}
 export interface ImageScanSummary { counts: DepCounts; packages: DepPackage[] }
 /** 每個映像檔的掃描結果；image 不含 digest；error 存在代表掃描失敗（此時無 counts／packages） */
 export interface ImageDeps {

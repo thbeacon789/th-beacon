@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { getSecurityView, getSecurityFindings } from '@/web/security-queries'
 import { LogSparkline } from '@/web/security-sparkline'
 import { formatDateTime } from '@/web/format'
-import { CHECK_LABEL, CHECK_ORDER, type OverallStatus } from '@/core/security/view'
+import { CHECK_LABEL, CHECK_ORDER, depFixedLabel, type OverallStatus } from '@/core/security/view'
 import type { FindingSeverity } from '@/core/security/types'
 import { MANUAL_TRANSITIONS, type SecurityFindingStatus } from '@/core/security/findings'
 import { BASELINE_WINDOW_DAYS } from '@/core/security/constants'
@@ -189,7 +189,9 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
 
           {view.rows.filter((r) => r.deps !== null && r.deps.length > 0).map((row) => (
             <details key={row.serviceId} className="security-deps">
-              <summary>{row.serviceName} 映像檔套件漏洞</summary>
+              <summary>
+                {row.serviceName} 映像檔套件漏洞 <span className="hint">（比對 OSV.dev 漏洞資料庫）</span>
+              </summary>
               {row.deps!.map((d) => (
                 <div key={`${d.image}-${d.containers.join(',')}`} className="security-deps-image">
                   <div className="security-todo-meta">
@@ -214,6 +216,7 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
                                 <th scope="col">版本</th>
                                 <th scope="col">生態系</th>
                                 <th scope="col">嚴重度</th>
+                                <th scope="col">修正版本</th>
                                 <th scope="col">編號</th>
                               </tr>
                             </thead>
@@ -224,6 +227,7 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
                                   <td>{pkg.version}</td>
                                   <td>{pkg.ecosystem}</td>
                                   <td>{pkg.severity}</td>
+                                  <td>{depFixedLabel(pkg)}</td>
                                   <td>{pkg.ids.join('、')}</td>
                                 </tr>
                               ))}

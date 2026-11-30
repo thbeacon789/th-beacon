@@ -39,6 +39,75 @@ function groupSeverity(group: Obj, vulns: Obj[]): DepSeverity {
   return best ?? fromCvss(group.max_severity)
 }
 
+/**
+ * 寬鬆的版本比較：切成數字段與字母段逐段比，數字段以數值比（4.0.10 > 4.0.9），
+ * 字母段以字典序比；前綴 v 忽略。涵蓋 semver、Alpine（3.5.9-r1）、Go（v1.2.3）。
+ * 不處理 semver pre-release 的特殊排序（1.0.0-rc1 會被當成大於 1.0.0）。
+ */
+export function compareVersions(a: string, b: string): number {
+  const tok = (s: string): string[] => s.replace(/^v(?=\d)/, '').match(/\d+|[A-Za-z]+/g) ?? []
+  const ta = tok(a)
+  const tb = tok(b)
+  for (let i = 0; i < Math.max(ta.length, tb.length); i++) {
+    const x = ta[i]
+    const y = tb[i]
+    if (x === undefined) return -1
+    if (y === undefined) return 1
+    const xn = /^\d+$/.test(x)
+    const yn = /^\d+$/.test(y)
+    if (xn && yn) {
+      const xs = x.replace(/^0+(?=\d)/, '')
+      const ys = y.replace(/^0+(?=\d)/, '')
+      if (xs.length !== ys.length) return xs.length - ys.length
+      if (xs !== ys) return xs < ys ? -1 : 1
+    } else if (xn !== yn) {
+      return xn ? 1 : -1
+    } else if (x !== y) {
+      return x < y ? -1 : 1
+    }
+  }
+  return 0
+}
+
+/**
+ * 單一漏洞：在生態系與名稱相符的 affected 範圍裡，找出「目前版本所在區段」的 fixed，
+ * 即事件依序走訪時 introduced ≤ 目前版本 < fixed 的那個 fixed；多個符合取最小。沒有就 null。
+ */
+function vulnFixed(v: Obj, name: string, version: string, ecosystem: string): string | null {
+  let best: string | null = null
+  for (const a of Array.isArray(v.affected) ? v.affected.filter(isObj) : []) {
+    if (!isObj(a.package) || a.package.ecosystem !== ecosystem || a.package.name !== name) continue
+    for (const r of Array.isArray(a.ranges) ? a.ranges.filter(isObj) : []) {
+      let intro: string | null = null
+      for (const e of Array.isArray(r.events) ? r.events.filter(isObj) : []) {
+        if (typeof e.introduced === 'string') {
+          intro = e.introduced
+          continue
+        }
+        if (typeof e.fixed !== 'string' || e.fixed.trim() === '') continue
+        const f = clip(e.fixed)
+        const inSegment = intro !== null && (intro === '0' || compareVersions(intro, version) <= 0)
+        intro = null
+        if (!inSegment || compareVersions(f, version) <= 0) continue
+        if (best === null || compareVersions(f, best) < 0) best = f
+      }
+    }
+  }
+  return best
+}
+
+/** 套件層級：各漏洞修正版本取最大；有漏洞沒有修正版本就標 partial */
+function packageFix(vulns: Obj[], name: string, version: string, ecosystem: string): { fixed: string | null; partial: boolean } {
+  let fixed: string | null = null
+  let missing = false
+  for (const v of vulns) {
+    const f = vulnFixed(v, name, version, ecosystem)
+    if (f === null) missing = true
+    else if (fixed === null || compareVersions(f, fixed) > 0) fixed = f
+  }
+  return { fixed, partial: fixed !== null && missing }
+}
+
 /** 結構不符就 throw，不回傳全 0（避免把「讀不懂」誤報成「沒有漏洞」） */
 export function parseOsvImageScan(json: unknown): ImageScanSummary {
   if (!isObj(json) || !Array.isArray(json.results)) throw new Error('osv 輸出缺少 results 陣列')
@@ -64,6 +133,8 @@ export function parseOsvImageScan(json: unknown): ImageScanSummary {
       const vulns = (Array.isArray(entry.vulnerabilities) ? entry.vulnerabilities : []).filter(isObj)
       const groups = Array.isArray(entry.groups) ? entry.groups.filter(isObj) : []
       const pkgKey = `${ecosystem}|${name}|${version}`
+      // 用原始（未截斷）名稱比對 affected，修正版本判斷才不受 clip 影響
+      const fix = packageFix(vulns, rawName, rawVersion, rawEco)
       for (const g of groups) {
         const ids = Array.isArray(g.ids) ? g.ids.filter((i): i is string => typeof i === 'string') : []
         const severity = groupSeverity(g, vulns)
@@ -73,8 +144,11 @@ export function parseOsvImageScan(json: unknown): ImageScanSummary {
           counts[severity] += 1
         }
         if (!listable) continue
-        const cur = pkgs.get(pkgKey) ?? { name, version, ecosystem, severity, ids: [] }
+        const cur = pkgs.get(pkgKey) ?? { name, version, ecosystem, severity, ids: [], fixed: fix.fixed, fixPartial: fix.partial }
         if (rank(severity) < rank(cur.severity)) cur.severity = severity
+        // 同一套件出現在多個路徑（如 pip 多份）時合併：修正版本取最大、partial 取或
+        if (fix.fixed !== null && (cur.fixed == null || compareVersions(fix.fixed, cur.fixed) > 0)) cur.fixed = fix.fixed
+        if (fix.partial) cur.fixPartial = true
         const firstId = ids[0] === undefined ? '' : clip(ids[0])
         if (firstId !== '' && !cur.ids.includes(firstId) && cur.ids.length < MAX_DEP_IDS) cur.ids.push(firstId)
         pkgs.set(pkgKey, cur)

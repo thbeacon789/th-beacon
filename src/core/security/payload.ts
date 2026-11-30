@@ -366,8 +366,29 @@ function parseDeps(v: unknown, errors: string[]): ImageDeps[] | null {
           const ids = strArray(x.ids, `${pp}.ids`, errors)
           if (ids && ids.length > MAX_DEP_IDS_PER_PACKAGE) errors.push(`${pp}.ids 不可超過 ${MAX_DEP_IDS_PER_PACKAGE} 個`)
           if (ids && ids.some((id) => id.length > MAX_DEP_FIELD)) errors.push(`${pp}.ids 的項目不可超過 ${MAX_DEP_FIELD} 字`)
-          if (name !== null && version !== null && ecosystem !== null && severity && ids && ids.length <= MAX_DEP_IDS_PER_PACKAGE) {
-            packages!.push({ name, version, ecosystem, severity, ids })
+          // fixed／fixPartial 為選填（舊版掃描器不帶）：未帶就不補欄位，讀取端據此分辨「沒記錄」與「沒有修正版本」
+          let fixed: string | null | undefined
+          let fixOk = true
+          if (x.fixed === null) fixed = null
+          else if (x.fixed !== undefined) {
+            const f = str(x.fixed, `${pp}.fixed`, errors, { max: MAX_DEP_FIELD })
+            if (f === null) fixOk = false
+            else fixed = f
+          }
+          let fixPartial: boolean | undefined
+          if (x.fixPartial !== undefined) {
+            if (typeof x.fixPartial === 'boolean') fixPartial = x.fixPartial
+            else {
+              errors.push(`${pp}.fixPartial 必須是布林值`)
+              fixOk = false
+            }
+          }
+          if (fixOk && name !== null && version !== null && ecosystem !== null && severity && ids && ids.length <= MAX_DEP_IDS_PER_PACKAGE) {
+            packages!.push({
+              name, version, ecosystem, severity, ids,
+              ...(fixed !== undefined ? { fixed } : {}),
+              ...(fixPartial !== undefined ? { fixPartial } : {}),
+            })
           }
         })
       }

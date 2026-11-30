@@ -1,0 +1,1107 @@
+{
+ "results": [
+  {
+   "packages": [
+    {
+     "package": {
+      "name": "nanoid",
+      "version": "3.3.11",
+      "ecosystem": "npm"
+     },
+     "groups": [
+      {
+       "ids": [
+        "GHSA-28wg-ghj8-5hjv"
+       ],
+       "aliases": [
+        "CVE-2026-67214",
+        "GHSA-28wg-ghj8-5hjv"
+       ],
+       "max_severity": "8.2"
+      },
+      {
+       "ids": [
+        "GHSA-2v37-7h3g-55p8"
+       ],
+       "aliases": [
+        "CVE-2026-67213",
+        "GHSA-2v37-7h3g-55p8"
+       ],
+       "max_severity": "8.2"
+      },
+      {
+       "ids": [
+        "GHSA-xwg4-73v4-xw9w"
+       ],
+       "aliases": [
+        "CVE-2026-73086",
+        "GHSA-xwg4-73v4-xw9w"
+       ],
+       "max_severity": "7.4"
+      }
+     ],
+     "vulnerabilities": [
+      {
+       "id": "GHSA-28wg-ghj8-5hjv",
+       "aliases": [
+        "CVE-2026-67214"
+       ],
+       "database_specific": {
+        "severity": "HIGH"
+       },
+       "affected": [
+        {
+         "package": {
+          "ecosystem": "npm",
+          "name": "nanoid"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.3.16"
+            }
+           ],
+           "type": "SEMVER"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "npm",
+          "name": "nanoid"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "4.0.0"
+            },
+            {
+             "fixed": "5.1.16"
+            }
+           ],
+           "type": "SEMVER"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "GHSA-2v37-7h3g-55p8",
+       "aliases": [
+        "CVE-2026-67213"
+       ],
+       "database_specific": {
+        "severity": "HIGH"
+       },
+       "affected": [
+        {
+         "package": {
+          "ecosystem": "npm",
+          "name": "nanoid"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.3.18"
+            }
+           ],
+           "type": "SEMVER"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "npm",
+          "name": "nanoid"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "4.0.0"
+            },
+            {
+             "fixed": "5.1.6"
+            }
+           ],
+           "type": "SEMVER"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "GHSA-xwg4-73v4-xw9w",
+       "aliases": [
+        "CVE-2026-73086"
+       ],
+       "database_specific": {
+        "severity": "HIGH"
+       },
+       "affected": [
+        {
+         "package": {
+          "ecosystem": "npm",
+          "name": "nanoid"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.3.12"
+            }
+           ],
+           "type": "SEMVER"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "npm",
+          "name": "nanoid"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "4.0.0"
+            },
+            {
+             "fixed": "5.1.11"
+            }
+           ],
+           "type": "SEMVER"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "packages": [
+    {
+     "package": {
+      "name": "postcss",
+      "version": "8.5.6",
+      "ecosystem": "npm"
+     },
+     "groups": [
+      {
+       "ids": [
+        "GHSA-6g55-p6wh-862q"
+       ],
+       "aliases": [
+        "CVE-2026-45623",
+        "GHSA-6g55-p6wh-862q"
+       ],
+       "max_severity": "7.5"
+      },
+      {
+       "ids": [
+        "GHSA-fxqj-rqcc-2cmp"
+       ],
+       "aliases": [
+        "CVE-2026-69153",
+        "GHSA-fxqj-rqcc-2cmp"
+       ],
+       "max_severity": "6.3"
+      },
+      {
+       "ids": [
+        "GHSA-qx2v-qp2m-jg93"
+       ],
+       "aliases": [
+        "CVE-2026-41305",
+        "GHSA-qx2v-qp2m-jg93"
+       ],
+       "max_severity": "6.1"
+      },
+      {
+       "ids": [
+        "GHSA-r28c-9q8g-f849"
+       ],
+       "aliases": [
+        "CVE-2026-73646",
+        "GHSA-r28c-9q8g-f849"
+       ],
+       "max_severity": "7.5"
+      }
+     ],
+     "vulnerabilities": [
+      {
+       "id": "GHSA-6g55-p6wh-862q",
+       "aliases": [
+        "CVE-2026-45623"
+       ],
+       "database_specific": {
+        "severity": "HIGH"
+       },
+       "affected": [
+        {
+         "package": {
+          "ecosystem": "npm",
+          "name": "postcss"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "8.5.12"
+            }
+           ],
+           "type": "SEMVER"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "GHSA-fxqj-rqcc-2cmp",
+       "aliases": [
+        "CVE-2026-69153"
+       ],
+       "database_specific": {
+        "severity": "MODERATE"
+       },
+       "affected": [
+        {
+         "package": {
+          "ecosystem": "npm",
+          "name": "postcss"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "8.5.23"
+            }
+           ],
+           "type": "SEMVER"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "GHSA-qx2v-qp2m-jg93",
+       "aliases": [
+        "CVE-2026-41305"
+       ],
+       "database_specific": {
+        "severity": "MODERATE"
+       },
+       "affected": [
+        {
+         "package": {
+          "ecosystem": "npm",
+          "name": "postcss"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "8.5.10"
+            }
+           ],
+           "type": "SEMVER"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "GHSA-r28c-9q8g-f849",
+       "aliases": [
+        "CVE-2026-73646"
+       ],
+       "database_specific": {
+        "severity": "HIGH"
+       },
+       "affected": [
+        {
+         "package": {
+          "ecosystem": "npm",
+          "name": "postcss"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "8.5.18"
+            }
+           ],
+           "type": "SEMVER"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "packages": [
+    {
+     "package": {
+      "name": "openssl",
+      "version": "3.5.9-r0",
+      "ecosystem": "Alpine:v3.24"
+     },
+     "groups": [
+      {
+       "ids": [
+        "ALPINE-CVE-2026-107496"
+       ],
+       "aliases": [
+        "ALPINE-CVE-2026-107496"
+       ],
+       "max_severity": "7.5"
+      },
+      {
+       "ids": [
+        "ALPINE-CVE-2026-88822"
+       ],
+       "aliases": [
+        "ALPINE-CVE-2026-88822"
+       ],
+       "max_severity": "6.5"
+      },
+      {
+       "ids": [
+        "ALPINE-CVE-2026-88823"
+       ],
+       "aliases": [
+        "ALPINE-CVE-2026-88823"
+       ],
+       "max_severity": "7.5"
+      },
+      {
+       "ids": [
+        "ALPINE-CVE-2026-95691"
+       ],
+       "aliases": [
+        "ALPINE-CVE-2026-95691"
+       ],
+       "max_severity": "8.1"
+      },
+      {
+       "ids": [
+        "ALPINE-CVE-2026-95692"
+       ],
+       "aliases": [
+        "ALPINE-CVE-2026-95692"
+       ],
+       "max_severity": "7.5"
+      }
+     ],
+     "vulnerabilities": [
+      {
+       "id": "ALPINE-CVE-2026-107496",
+       "affected": [
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.22",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.23",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.24",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "ALPINE-CVE-2026-88822",
+       "affected": [
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.22",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.23",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.24",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "ALPINE-CVE-2026-88823",
+       "affected": [
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.22",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.23",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.24",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "ALPINE-CVE-2026-95691",
+       "affected": [
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.22",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.23",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.24",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "ALPINE-CVE-2026-95692",
+       "affected": [
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.22",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.23",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.24",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "openssl",
+      "version": "3.5.9-r0",
+      "ecosystem": "Alpine:v3.24"
+     },
+     "groups": [
+      {
+       "ids": [
+        "ALPINE-CVE-2026-107496"
+       ],
+       "aliases": [
+        "ALPINE-CVE-2026-107496"
+       ],
+       "max_severity": "7.5"
+      },
+      {
+       "ids": [
+        "ALPINE-CVE-2026-88822"
+       ],
+       "aliases": [
+        "ALPINE-CVE-2026-88822"
+       ],
+       "max_severity": "6.5"
+      },
+      {
+       "ids": [
+        "ALPINE-CVE-2026-88823"
+       ],
+       "aliases": [
+        "ALPINE-CVE-2026-88823"
+       ],
+       "max_severity": "7.5"
+      },
+      {
+       "ids": [
+        "ALPINE-CVE-2026-95691"
+       ],
+       "aliases": [
+        "ALPINE-CVE-2026-95691"
+       ],
+       "max_severity": "8.1"
+      },
+      {
+       "ids": [
+        "ALPINE-CVE-2026-95692"
+       ],
+       "aliases": [
+        "ALPINE-CVE-2026-95692"
+       ],
+       "max_severity": "7.5"
+      }
+     ],
+     "vulnerabilities": [
+      {
+       "id": "ALPINE-CVE-2026-107496",
+       "affected": [
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.22",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.23",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.24",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "ALPINE-CVE-2026-88822",
+       "affected": [
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.22",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.23",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.24",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "ALPINE-CVE-2026-88823",
+       "affected": [
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.22",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.23",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.24",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "ALPINE-CVE-2026-95691",
+       "affected": [
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.22",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.23",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.24",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "ALPINE-CVE-2026-95692",
+       "affected": [
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.22",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.23",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        },
+        {
+         "package": {
+          "ecosystem": "Alpine:v3.24",
+          "name": "openssl"
+         },
+         "ranges": [
+          {
+           "events": [
+            {
+             "introduced": "0"
+            },
+            {
+             "fixed": "3.5.9-r1"
+            }
+           ],
+           "type": "ECOSYSTEM"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -9,6 +9,7 @@ import type {
   Evaluation,
   ExposureFact,
   Finding,
+  DepPackage,
   ImageDeps,
   Inventory,
   JudgedCheckKey,
@@ -88,6 +89,13 @@ function evaluateCertExpiry(certs: CertFact[], now: Date): Evaluation {
     return { check: { status: 'warn', summary }, findings: [{ check: 'cert', key: FALLBACK_KEY, severity: 'medium', title, recommendation }] }
   }
   return { check: { status: 'ok', summary }, findings: [] }
+}
+
+/** 套件漏洞表「修正版本」欄的文字；undefined＝舊快照（欄位上線前）沒有記錄 */
+export function depFixedLabel(pkg: DepPackage): string {
+  if (pkg.fixed === undefined) return '未記錄'
+  if (pkg.fixed === null) return '無修正版本'
+  return pkg.fixPartial ? `${pkg.fixed}（部分漏洞無修正）` : pkg.fixed
 }
 
 export function isScanStale(scannedAt: string, now: Date): boolean {

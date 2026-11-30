@@ -135,3 +135,117 @@ describe('parseOsvImageScan', () => {
     expect([p.name.length, p.version.length, p.ecosystem.length, p.ids[0].length]).toEqual([300, 300, 300, 300])
   })
 })
+
+/** 合成單一套件、多個漏洞，每個漏洞給定 affected 範圍 */
+function synthFix(
+  pkg: { name: string; version: string; ecosystem: string },
+  vulns: Array<{ id: string; affected: Array<{ ecosystem?: string; name?: string; fixed: string[] }> }>,
+): unknown {
+  return {
+    results: [{
+      packages: [{
+        package: pkg,
+        vulnerabilities: vulns.map((v) => ({
+          id: v.id,
+          database_specific: { severity: 'HIGH' },
+          affected: v.affected.map((a) => ({
+            package: { ecosystem: a.ecosystem ?? pkg.ecosystem, name: a.name ?? pkg.name },
+            ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, ...a.fixed.map((f) => ({ fixed: f }))] }],
+          })),
+        })),
+        groups: vulns.map((v) => ({ ids: [v.id], max_severity: '7.5' })),
+      }],
+    }],
+  }
+}
+
+describe('parseOsvImageScan 修正版本', () => {
+  it('多條版本線取「高於目前版本的最小值」', () => {
+    const r = parseOsvImageScan(synthFix({ name: 'form-data', version: '4.0.3', ecosystem: 'npm' }, [
+      { id: 'GHSA-a', affected: [{ fixed: ['2.5.4'] }, { fixed: ['3.0.4'] }, { fixed: ['4.0.4'] }] },
+    ]))
+    expect(r.packages[0]).toMatchObject({ fixed: '4.0.4', fixPartial: false })
+  })
+
+  it('同套件多個漏洞取各自修正版本的最大值', () => {
+    const r = parseOsvImageScan(synthFix({ name: 'form-data', version: '4.0.3', ecosystem: 'npm' }, [
+      { id: 'GHSA-a', affected: [{ fixed: ['4.0.4'] }] },
+      { id: 'GHSA-b', affected: [{ fixed: ['4.0.6'] }] },
+    ]))
+    expect(r.packages[0]).toMatchObject({ fixed: '4.0.6', fixPartial: false })
+  })
+
+  it('數字段以數值比較（4.0.10 > 4.0.9）', () => {
+    const r = parseOsvImageScan(synthFix({ name: 'x', version: '4.0.8', ecosystem: 'npm' }, [
+      { id: 'GHSA-a', affected: [{ fixed: ['4.0.9'] }] },
+      { id: 'GHSA-b', affected: [{ fixed: ['4.0.10'] }] },
+    ]))
+    expect(r.packages[0].fixed).toBe('4.0.10')
+  })
+
+  it('Alpine 修訂號（3.5.9-r0 → 3.5.9-r1）', () => {
+    const r = parseOsvImageScan(synthFix({ name: 'openssl', version: '3.5.9-r0', ecosystem: 'Alpine:v3.24' }, [
+      { id: 'ALPINE-CVE-1', affected: [
+        { ecosystem: 'Alpine:v3.22', fixed: ['9.9.9-r0'] },
+        { ecosystem: 'Alpine:v3.24', fixed: ['3.5.9-r1'] },
+      ] },
+    ]))
+    expect(r.packages[0]).toMatchObject({ fixed: '3.5.9-r1', fixPartial: false })
+  })
+
+  it('只採用生態系與名稱相符的 affected', () => {
+    const r = parseOsvImageScan(synthFix({ name: 'x', version: '1.0.0', ecosystem: 'npm' }, [
+      { id: 'GHSA-a', affected: [{ name: 'other', fixed: ['1.0.1'] }, { ecosystem: 'PyPI', fixed: ['1.0.2'] }] },
+    ]))
+    expect(r.packages[0]).toMatchObject({ fixed: null, fixPartial: false })
+  })
+
+  it('只採用目前版本落在其 introduced 之後的範圍', () => {
+    const r = parseOsvImageScan({
+      results: [{ packages: [{
+        package: { name: 'x', version: '2.5.0', ecosystem: 'npm' },
+        vulnerabilities: [{ id: 'GHSA-a', database_specific: { severity: 'HIGH' }, affected: [{
+          package: { ecosystem: 'npm', name: 'x' },
+          ranges: [
+            { type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '3.0.0' }] },
+            { type: 'SEMVER', events: [{ introduced: '2.6.0' }, { fixed: '2.6.3' }] },
+          ],
+        }] }],
+        groups: [{ ids: ['GHSA-a'], max_severity: '7.5' }],
+      }] }],
+    })
+    expect(r.packages[0].fixed).toBe('3.0.0')
+  })
+
+  it('部分漏洞沒有修正版本 → 給已知最大值並標 fixPartial', () => {
+    const r = parseOsvImageScan(synthFix({ name: 'x', version: '1.0.0', ecosystem: 'npm' }, [
+      { id: 'GHSA-a', affected: [{ fixed: ['1.2.0'] }] },
+      { id: 'GHSA-b', affected: [{ fixed: [] }] },
+    ]))
+    expect(r.packages[0]).toMatchObject({ fixed: '1.2.0', fixPartial: true })
+  })
+
+  it('全部沒有修正版本 → fixed 為 null', () => {
+    const r = parseOsvImageScan(synthFix({ name: 'x', version: '1.0.0', ecosystem: 'npm' }, [
+      { id: 'GHSA-a', affected: [{ fixed: [] }] },
+    ]))
+    expect(r.packages[0]).toMatchObject({ fixed: null, fixPartial: false })
+  })
+
+  it('不高於目前版本的修正版本不採用', () => {
+    const r = parseOsvImageScan(synthFix({ name: 'x', version: '2.0.0', ecosystem: 'npm' }, [
+      { id: 'GHSA-a', affected: [{ fixed: ['1.5.0', '2.0.0'] }] },
+    ]))
+    expect(r.packages[0]).toMatchObject({ fixed: null })
+  })
+
+  it('真實輸出（前端映像檔節錄）：多版本線、多漏洞、Alpine 修訂號', () => {
+    const r = parseOsvImageScan(fixture('osv-frontend-fixed.json'))
+    const by = (n: string) => r.packages.find((p) => p.name === n)!
+    // nanoid 3.3.11：三個漏洞在 3.x 線分別修於 3.3.12／3.3.16／3.3.18（另有 5.x 線不採用）
+    expect(by('nanoid')).toMatchObject({ fixed: '3.3.18', fixPartial: false })
+    // postcss 8.5.6：修於 8.5.10／8.5.12／8.5.18／8.5.23
+    expect(by('postcss')).toMatchObject({ fixed: '8.5.23', fixPartial: false })
+    expect(by('openssl')).toMatchObject({ fixed: '3.5.9-r1', fixPartial: false })
+  })
+})

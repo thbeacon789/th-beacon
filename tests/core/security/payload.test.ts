@@ -266,6 +266,30 @@ describe('parseSecurityScanPayload deps', () => {
     return r.ok ? [] : r.errors
   }
 
+  it('packages 的 fixed／fixPartial：合法值保留，未帶時不補欄位（舊快照）', () => {
+    const pkgs = [
+      { ...pkg, fixed: '4.17.21', fixPartial: false },
+      { ...pkg, name: 'b', fixed: null, fixPartial: false },
+      { ...pkg, name: 'c', fixed: '2.0.0', fixPartial: true },
+      { ...pkg, name: 'd' },
+    ]
+    const r = parseSecurityScanPayload(withDeps([img({ packages: pkgs })]), now)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const out = r.value.deps![0].packages!
+    expect(out[0]).toMatchObject({ fixed: '4.17.21', fixPartial: false })
+    expect(out[1]).toMatchObject({ fixed: null, fixPartial: false })
+    expect(out[2]).toMatchObject({ fixed: '2.0.0', fixPartial: true })
+    expect('fixed' in out[3]).toBe(false)
+    expect('fixPartial' in out[3]).toBe(false)
+  })
+  it('packages 的 fixed 不合規格被拒（型別、空字串、超長）', () => {
+    expect(errs(withDeps([img({ packages: [{ ...pkg, fixed: 1 }] })])).join()).toContain('fixed')
+    expect(errs(withDeps([img({ packages: [{ ...pkg, fixed: '' }] })])).join()).toContain('fixed')
+    expect(errs(withDeps([img({ packages: [{ ...pkg, fixed: 'x'.repeat(301) }] })])).join()).toContain('fixed')
+    expect(errs(withDeps([img({ packages: [{ ...pkg, fixPartial: 'yes' }] })])).join()).toContain('fixPartial')
+  })
+
   it('vm 缺 checks.deps 被拒', () => {
     const p = validVm()
     delete (p.checks as Record<string, unknown>).deps

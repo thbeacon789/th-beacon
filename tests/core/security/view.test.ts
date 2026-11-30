@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { evaluateCert, isScanStale, overallStatus, buildSecurityView } from '@/core/security/view'
+import { evaluateCert, isScanStale, overallStatus, buildSecurityView, depFixedLabel } from '@/core/security/view'
 import type { StoredSecurityScan } from '@/core/security/view'
 import type { CheckResult, Finding } from '@/core/security/types'
 
@@ -134,4 +134,12 @@ describe('buildSecurityView', () => {
     expect(v.rows[0].overall).toBe('bad')
     expect(v.rows[0].deps).toEqual(deps)
   })
+})
+
+describe('depFixedLabel', () => {
+  const base = { name: 'x', version: '1.0.0', ecosystem: 'npm', severity: 'high' as const, ids: [] }
+  it('有修正版本', () => expect(depFixedLabel({ ...base, fixed: '1.2.0', fixPartial: false })).toBe('1.2.0'))
+  it('部分漏洞無修正', () => expect(depFixedLabel({ ...base, fixed: '1.2.0', fixPartial: true })).toBe('1.2.0（部分漏洞無修正）'))
+  it('沒有修正版本', () => expect(depFixedLabel({ ...base, fixed: null, fixPartial: false })).toBe('無修正版本'))
+  it('舊快照未記錄', () => expect(depFixedLabel(base)).toBe('未記錄'))
 })
