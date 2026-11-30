@@ -198,9 +198,10 @@ export function buildWeeklyReport(input: WeeklyReportInput): WeeklyReport {
   const staleCount = security.filter((s) => s.note === 'stale').length
 
   const verdict: ReportVerdict =
-    downCount > 0 || p0Count > 0 || securityBadCount > 0
+    downCount > 0 || p0Count > 0
       ? 'critical'
-      : degradedCount > 0 || recurringCount > 0 || newLongCount > 0 || newSecurityFindings > 0 || staleCount > 0
+      // 資安 bad 只拉到 attention：資安是長期風險，不與服務中斷同級（使用者決定，2026-11-30）
+      : securityBadCount > 0 || degradedCount > 0 || recurringCount > 0 || newLongCount > 0 || newSecurityFindings > 0 || staleCount > 0
         ? 'attention'
         : 'ok'
 
@@ -249,7 +250,8 @@ const plural = (n: number, word: string) => (n === 1 ? word : `${word}s`)
 /** 各判定的分數區間：分數一定落在判定對應的區段，大字與儀表不會互相矛盾 */
 export const SCORE_BAND: Record<ReportVerdict, readonly [number, number]> = { ok: [80, 100], attention: [50, 79], critical: [0, 49] }
 const HEALTH_POINTS: Record<HealthStatus, number> = { healthy: 100, degraded: 50, down: 0 }
-const SECURITY_POINTS: Record<OverallStatus, number> = { ok: 100, warn: 70, bad: 30, unknown: 100 }
+// 資安權重低於健康度：bad 只扣 30、warn 扣 10（down 扣 100）
+const SECURITY_POINTS: Record<OverallStatus, number> = { ok: 100, warn: 90, bad: 70, unknown: 100 }
 
 /**
  * 週報分數：每個服務取「健康度、資安」較差者，全部平均成 raw（0–100），

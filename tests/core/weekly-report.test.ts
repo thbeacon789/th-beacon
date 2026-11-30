@@ -119,10 +119,11 @@ describe('verdict', () => {
     expect(r.verdict).toBe('ok')
   })
 
-  it('資安 bad → critical', () => {
+  it('資安 bad → attention（不升到 critical）', () => {
     const rows = fiveServices.map((id, i) => ({ serviceId: id, overall: i === 0 ? ('bad' as const) : ('ok' as const), stale: false }))
     const r = buildWeeklyReport(baseInput({ securityRows: rows }))
-    expect(r.verdict).toBe('critical')
+    expect(r.verdict).toBe('attention')
+    expect(r.score).toBe(77)
     expect(r.headline).toBe('security critical on 1 service')
   })
 
@@ -395,9 +396,9 @@ describe('reportScore', () => {
     expect(reportScore('ok', [svc('a', 'healthy'), svc('b', 'healthy')], [sec('a', 'ok')])).toBe(100)
   })
 
-  it('資安異常會扣分：4 健康 + 1 資安 bad → raw 86，critical 區間映射為 42', () => {
+  it('資安異常扣分較輕：4 健康 + 1 資安 bad(70) → raw 94，attention 區間映射為 77', () => {
     const services = ['a', 'b', 'c', 'd', 'e'].map((n) => svc(n, 'healthy'))
-    expect(reportScore('critical', services, [sec('a', 'bad')])).toBe(42)
+    expect(reportScore('attention', services, [sec('a', 'bad')])).toBe(77)
   })
 
   it('從未掃描（none）的資安不扣分', () => {
@@ -406,7 +407,7 @@ describe('reportScore', () => {
   })
 
   it('同一服務取健康度與資安較差者', () => {
-    // down(0) 與 warn(70) 取 0；另一個 healthy 100 → raw 50 → attention 50+14.5 → 65
+    // down(0) 與 warn(90) 取 0；另一個 healthy 100 → raw 50 → attention 50+14.5 → 65
     expect(reportScore('attention', [svc('a', 'down'), svc('b', 'healthy')], [sec('a', 'warn')])).toBe(65)
   })
 
