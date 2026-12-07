@@ -362,13 +362,16 @@ REQ="$WORK/req.json"
   printf '平台：%s\n\n以下是這次 e2e 失敗的 log。每檔標題註明是完整內容、頭＋尾（中間已省略）還是只剩尾段；標題帶【優先檔】的 signals 檔是從完整 log 確定性萃取的，最可信，請優先依據它；聚焦檔（如 logcat-focus）是從原始 log 篩出 App 進程、測試標記與系統殺進程事件的子集，請優先依它判斷 App 是否被系統殺掉或 crash。\n\n' "$PLATFORM"
   cat "$LOG"
 } >"$WORK/user.txt"
+# max_tokens 含思考：Sonnet 5.5 未帶 thinking 參數即跑 adaptive thinking，思考 token 也計入上限。
+# 2026-12-07 trustnel-viewer-android run 47738761337 在 2000 撞頂（stop_reason: max_tokens）而無判讀，
+# 平常輸出僅數百 token，16000 是給思考的餘裕；curl 逾時同步放寬，免得長思考被 100 秒切斷。
 jq -n --arg model "$MODEL" --rawfile system "$SYS" --rawfile user "$WORK/user.txt" --argjson schema "$SCHEMA" \
-  '{model:$model, max_tokens:2000, system:$system,
+  '{model:$model, max_tokens:16000, system:$system,
     messages:[{role:"user", content:$user}],
     output_config:{format:{type:"json_schema", schema:$schema}}}' >"$REQ" || fail "failed to build request"
 
 RESP="$WORK/resp.json"
-code="$(curl -sS --max-time 100 -X POST -K "$HDR" \
+code="$(curl -sS --max-time 300 -X POST -K "$HDR" \
   -H 'anthropic-version: 2023-06-01' -H 'content-type: application/json' \
   --data-binary @"$REQ" -o "$RESP" -w '%{http_code}' "$BASE_URL/v1/messages" 2>/dev/null)" || code="000"
 [ "$code" = "200" ] || fail "messages request failed: HTTP $code"
