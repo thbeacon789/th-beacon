@@ -39,7 +39,7 @@
 
 | 檔案 | 責任 | 動作 |
 |---|---|---|
-| `security/targets.json` | 新增 `trustnel-site` 目標 | 修改（Task 1、9） |
+| `security/targets.json` | 新增 `trustnel-web` 目標 | 修改（Task 1、9） |
 | `src/core/security/collect/hosted-logs.ts` | 純函式：路徑去識別、每小時計數、兩種摘要、原始回應解析 | 新增（Task 3、4） |
 | `scripts/security/lib/hosted-logs.ts` | I/O：呼叫 Railway 與 Supabase、分頁、乾跑讀檔 | 新增（Task 5） |
 | `src/core/security/collect/assemble.ts` | `TargetConfig` 擴充、hosted 帶 `logVolume`、`unknownJudgment` | 修改（Task 6） |
@@ -62,14 +62,14 @@
 
 - [ ] **Step 1（使用者）: 登記服務**
 
-在 dashboard `/services` 登記服務，名稱 `trustnel-site`，取得金鑰（只顯示一次）。
+在 dashboard `/services` 登記服務，名稱 `trustnel-web`，取得金鑰（只顯示一次）。
 
 - [ ] **Step 2（使用者）: 設定兩個 secret**
 
 以 th-beacon 的 push 帳號執行：
 
 ```bash
-gh secret set BEACON_SECRET_TRUSTNEL_SITE --repo thbeacon789/th-beacon
+gh secret set BEACON_SECRET_TRUSTNEL_WEB --repo thbeacon789/th-beacon
 ```
 
 在 `trustnel/trustnel` 新增一把唯讀 deploy key，私鑰存進 th-beacon repo 的 `SECURITY_TARGET_REPO_KEY`。執行前先確認該 secret 目前是否已有值；已有值代表另一個 hosted 目標在用，此時停下回報（一個 secret 只能放一把 key）。
@@ -80,8 +80,8 @@ gh secret set BEACON_SECRET_TRUSTNEL_SITE --repo thbeacon789/th-beacon
 
 ```json
 {
-  "service": "trustnel-site",
-  "secretEnv": "BEACON_SECRET_TRUSTNEL_SITE",
+  "service": "trustnel-web",
+  "secretEnv": "BEACON_SECRET_TRUSTNEL_WEB",
   "kind": "hosted",
   "domains": ["trustnel.com", "www.trustnel.com", "admin.trustnel.com", "api.trustnel.com"],
   "repo": "trustnel/trustnel"
@@ -97,7 +97,7 @@ Expected: 全部通過。
 
 ```bash
 git add security/targets.json
-git commit -m "feat(security): 新增 trustnel-site hosted 掃描目標"
+git commit -m "feat(security): 新增 trustnel-web hosted 掃描目標"
 ```
 
 - [ ] **Step 6（使用者）: push 並手動觸發掃描**
@@ -106,7 +106,7 @@ push 後執行 `gh workflow run security-scan.yml --repo thbeacon789/th-beacon`�
 
 - [ ] **Step 7: 驗收**
 
-Expected：`trustnel-site` 的 job 成功；dashboard 上 `updates`、`cert`、`exposure` 有結果，`ports`、`logins`、`logVolume` 顯示「不適用」。
+Expected：`trustnel-web` 的 job 成功；dashboard 上 `updates`、`cert`、`exposure` 有結果，`ports`、`logins`、`logVolume` 顯示「不適用」。
 
 `updates` 為 `unknown` 時：看 workflow log 的「相依套件稽核失敗」原因。lockfile 版本不相容就調整 workflow 釘的 pnpm 版本（`.github/workflows/security-scan.yml` 的 `corepack prepare`）；其他原因當成 bug 修。修好前不算完成。
 
@@ -563,7 +563,7 @@ SUPABASE_LOG_TOKEN: ${{ secrets[matrix.target.supabaseTokenEnv] }}
 
 - [ ] **Step 2: 更新目標設定**
 
-`security/targets.json` 的 `trustnel-site` 加上 `logSources`（id 取自 Task 2）與 `railwayTokenEnv: "RAILWAY_LOG_TOKEN_TRUSTNEL_SITE"`、`supabaseTokenEnv: "SUPABASE_LOG_TOKEN_TRUSTNEL_SITE"`。Task 2 判定不做的來源不要加。`security/targets.example.json` 同步加上假值範例。
+`security/targets.json` 的 `trustnel-web` 加上 `logSources`（id 取自 Task 2）與 `railwayTokenEnv: "RAILWAY_LOG_TOKEN_TRUSTNEL_WEB"`、`supabaseTokenEnv: "SUPABASE_LOG_TOKEN_TRUSTNEL_WEB"`。Task 2 判定不做的來源不要加。`security/targets.example.json` 同步加上假值範例。
 
 - [ ] **Step 3: 更新文件**
 
@@ -578,20 +578,20 @@ Expected: PASS。
 
 ```bash
 git add .github/workflows/security-scan.yml security/targets.json security/targets.example.json docs/api.md skills/onboarding-th-beacon/SKILL.md skills/onboarding-th-beacon/api-reference.md src/web/generated/api-doc.ts
-git commit -m "feat(security): trustnel-site 啟用 log 摘要；補 hosted logSources 文件"
+git commit -m "feat(security): trustnel-web 啟用 log 摘要；補 hosted logSources 文件"
 ```
 
 - [ ] **Step 6（使用者）: 設定權杖、push、手動觸發**
 
 ```bash
-gh secret set RAILWAY_LOG_TOKEN_TRUSTNEL_SITE --repo thbeacon789/th-beacon
-gh secret set SUPABASE_LOG_TOKEN_TRUSTNEL_SITE --repo thbeacon789/th-beacon
+gh secret set RAILWAY_LOG_TOKEN_TRUSTNEL_WEB --repo thbeacon789/th-beacon
+gh secret set SUPABASE_LOG_TOKEN_TRUSTNEL_WEB --repo thbeacon789/th-beacon
 ```
 
 - [ ] **Step 7: 上線驗收**
 
 Expected：
-- `trustnel-site` 與 `altinvest` 兩個 job 都成功。
-- dashboard 上 `trustnel-site` 的「異常登入」不是「不適用」；「log 量」顯示「基準建立中」（前 3 次掃描屬預期），第 4 次起顯示「正常」或異常。
+- `trustnel-web` 與 `altinvest` 兩個 job 都成功。
+- dashboard 上 `trustnel-web` 的「異常登入」不是「不適用」；「log 量」顯示「基準建立中」（前 3 次掃描屬預期），第 4 次起顯示「正常」或異常。
 - workflow log 中只有各來源的筆數摘要，搜尋不到 IP、email 或路徑。
 - `altinvest` 的各項結果與前一天相比沒有因本次改動而變化。

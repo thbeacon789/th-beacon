@@ -58,7 +58,7 @@ th-beacon 現況（本 repo）：
 - `evaluateLogVolume` 對 hosted 直接回 `na`：`src/core/security/log-volume.ts:28`。
 - `LoginSummary` 與 `summarizeLogins` 綁定 sshd 行格式：`src/core/security/collect/logins.ts:4-55`。
 - workflow 以 matrix 跑多個 target，hosted 需 `SECURITY_TARGET_REPO_KEY` deploy key：`.github/workflows/security-scan.yml:93-100`。
-- `security/targets.example.json:14-20` 已有 `trustnel-site` 的 hosted 範例。
+- `security/targets.example.json:14-20` 已有 `trustnel-web` 的 hosted 範例。
 - 已知限制（不在本案處理）：資安快照與 ingest 共用同一把服務金鑰，持有者可偽造「全部正常」的快照。
 
 ## 考慮過的做法
@@ -79,14 +79,14 @@ th-beacon 現況（本 repo）：
 不需要改 th-beacon 的程式，只有設定與登記。
 
 1. 在 dashboard `/services` 登記服務，取得金鑰。
-2. th-beacon repo 新增 secret `BEACON_SECRET_TRUSTNEL_SITE`。
+2. th-beacon repo 新增 secret `BEACON_SECRET_TRUSTNEL_WEB`。
 3. 在 Trustnel monorepo（`trustnel/trustnel`）加一把唯讀 deploy key，私鑰放進 th-beacon repo 的 `SECURITY_TARGET_REPO_KEY`。
 4. `security/targets.json` 加入 hosted 目標：
 
 ```json
 {
-  "service": "trustnel-site",
-  "secretEnv": "BEACON_SECRET_TRUSTNEL_SITE",
+  "service": "trustnel-web",
+  "secretEnv": "BEACON_SECRET_TRUSTNEL_WEB",
   "kind": "hosted",
   "domains": ["trustnel.com", "www.trustnel.com", "admin.trustnel.com", "api.trustnel.com"],
   "repo": "trustnel/trustnel"
@@ -99,7 +99,7 @@ th-beacon 現況（本 repo）：
 
 我的決定（可改）：
 
-- **服務名用 `trustnel-site`**，沿用範例檔既有命名；一個服務涵蓋 web、admin、api 三個網域，不拆成三個服務（它們共用同一個 repo 與 lockfile）。
+- **服務名用 `trustnel-web`**，沿用範例檔既有命名；一個服務涵蓋 web、admin、api 三個網域，不拆成三個服務（它們共用同一個 repo 與 lockfile）。
 - **四個網域都列進 `domains`**（取自 Trustnel repo 內實際使用的網址），讓憑證與安全標頭檢查涵蓋 API。API 網域沒有 HTML 頁面，CSP 之類的標頭缺少屬預期；若因此產生雜訊，在階段 A 驗收時再決定是否把 API 網域移出暴露面檢查。
 
 ### 階段 B：hosted 的每日 log 摘要

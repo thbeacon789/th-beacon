@@ -12,8 +12,8 @@
     ]
   },
   {
-    "service": "trustnel-site",
-    "secretEnv": "BEACON_SECRET_TRUSTNEL_SITE",
+    "service": "trustnel-web",
+    "secretEnv": "BEACON_SECRET_TRUSTNEL_WEB",
     "kind": "hosted",
     "domains": ["www.example.com"],
     "repo": "owner/repo"
