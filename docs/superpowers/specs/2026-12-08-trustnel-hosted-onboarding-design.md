@@ -156,7 +156,7 @@ rejected: {
 }
 ```
 
-**路徑去識別**（反目標的落實）：`route` 只保留前兩段固定路徑，其餘片段換成 `:x`，query string 整個丟掉。例如 `/shared-lists/abc123?x=1` → `/shared-lists/:x`、`/devices/pair-request/9f8e…` → `/devices/pair-request/:x`。這是純函式，要有測試覆蓋「看起來像祕密的片段不會出現在輸出」。
+**路徑去識別**（反目標的落實）：query string 與 fragment 整個丟掉；路徑逐段檢查，只有「全小寫英文字母與連字號、20 字以內」的片段保留，其餘換成 `:x`；出現第一個 `:x` 之後的片段一律換成 `:x`；最多保留 6 段。例如 `/shared-lists/aB3xK9?x=1` → `/shared-lists/:x`、`/devices/pair-request/9f8e…` → `/devices/pair-request/:x`。這是純函式，要有測試覆蓋「看起來像祕密的片段不會出現在輸出」。已知殘留風險：20 字以內、全小寫且不含數字的祕密會被當成固定路徑保留；Trustnel 目前的 token 與配對碼都不是這種形狀。
 
 來源讀不到（權杖失效、API 錯誤、被限流）：該來源回 `{ source, error: true }`，不重試超過一次，不讓整次掃描失敗。
 
@@ -170,7 +170,7 @@ rejected: {
 
 #### 4. 推送與顯示
 
-- payload 格式不變。伺服端驗證放寬為：hosted 可以帶 `logVolume`，`logins` 可以不是 `na`（`src/core/security/payload.ts:89-135`、`:500` 附近的 hosted 限制）。組裝端 `src/core/security/collect/assemble.ts:36` 對 hosted 把 `ports` 與 `logins` 預設成 `na`，`logins` 的預設要改成「沒有登入事實才 `na`」；`ports` 對 hosted 維持 `na`。
+- payload 格式不變。伺服端的解析器（`src/core/security/payload.ts`）對 hosted 本來就沒有限制 `logVolume` 與 `logins`（只限制 `deps`），不必改；真正要改的是掃描器端：`src/core/security/collect/assemble.ts:64` 只在 vm 寫入 `logVolume`、`assemble.ts:36` 的 `unknownJudgment` 對 hosted 把 `logins` 設成 `na`、`scripts/security/lib/judge.ts:41,160-164` 對 hosted 只判讀 `updates`。`ports` 對 hosted 維持 `na`。
 - dashboard 顯示沿用現有的檢查列與 log 量呈現，不新增畫面。來源名稱（`api-http`、`auth`）會顯示在 log 量區塊。
 
 ### 測試
