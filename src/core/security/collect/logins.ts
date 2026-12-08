@@ -17,7 +17,7 @@ const INVALID_RE = /^Invalid user (.+) from (\S+) port \d+/
 const ACCEPTED_RE = /^Accepted (\S+) for (.+) from (\S+) port \d+/
 // 連線在認證前被關閉：與同一連線的 Invalid user 行可能重複計入失敗，可接受（寧可多報）
 const CLOSED_RE = /^Connection closed by (?:authenticating|invalid) user (.+) (\S+) port \d+/
-const IP_RE = /^[0-9a-fA-F:.]{2,45}$/
+export const IP_RE = /^[0-9a-fA-F:.]{2,45}$/
 
 function top<T extends string>(m: Map<string, number>, key: T): Array<Record<T, string> & { count: number }> {
   return [...m.entries()]
