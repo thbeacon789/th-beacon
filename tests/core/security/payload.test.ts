@@ -97,6 +97,20 @@ describe('parseSecurityScanPayload', () => {
     expect(parseSecurityScanPayload(p, now).ok).toBe(true)
   })
 
+  it('接受帶 logVolume 且 logins 為 warn 的 hosted payload', () => {
+    const p = validVm()
+    p.kind = 'hosted'
+    p.checks = {
+      ports: { status: 'na', summary: '' },
+      updates: { status: 'ok', summary: '無待更新' },
+      logins: { status: 'warn', summary: '有失敗登入' },
+    }
+    p.logVolume = [{ source: 'auth', hourly: [{ hour: '2026-11-18T08:00:00.000Z', count: 3 }] }]
+    delete p.inventory
+    delete p.deps
+    expect(parseSecurityScanPayload(p, now).ok).toBe(true)
+  })
+
   it('拒絕非物件', () => {
     expect(parseSecurityScanPayload([], now)).toEqual({ ok: false, errors: ['payload 必須是 JSON 物件'] })
     expect(parseSecurityScanPayload(null, now)).toEqual({ ok: false, errors: ['payload 必須是 JSON 物件'] })

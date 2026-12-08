@@ -25,7 +25,7 @@ export function evaluateLogVolume(
   current: LogSourceVolume[] | undefined,
   history: LogSourceVolume[][],
 ): Evaluation & { logVolume: LogSourceVolume[]; evaluatedSources: string[] } {
-  if (kind === 'hosted' || !current || current.length === 0) {
+  if (!current || current.length === 0) {
     return { check: { status: 'na', summary: '' }, findings: [], logVolume: [], evaluatedSources: [] }
   }
 

@@ -3,7 +3,7 @@ import { applyChangesIgnore, assemblePayload, unknownJudgment, type Judgment, ty
 import { parseVmDump } from '@/core/security/collect/vm-dump'
 import { parseSecurityScanPayload } from '@/core/security/payload'
 import { evaluateDeps } from '@/core/security/deps'
-import type { ImageDeps, Inventory } from '@/core/security/types'
+import type { ImageDeps, Inventory, LogSourceVolume } from '@/core/security/types'
 import { readFileSync } from 'node:fs'
 
 const NONCE = '0123456789abcdef0123456789abcdef'
@@ -76,6 +76,13 @@ describe('unknownJudgment', () => {
     expect(j.checks.logins.status).toBe('na')
     expect(j.checks.updates.status).toBe('unknown')
   })
+  it('hosted 帶 loginFacts 時 logins 為 unknown，ports 仍為 na', () => {
+    const j = unknownJudgment('hosted', { loginFacts: true })
+    expect(j.checks.logins).toEqual({ status: 'unknown', summary: '判讀失敗，無法評估' })
+    expect(j.checks.ports.status).toBe('na')
+    expect(unknownJudgment('hosted').checks.logins.status).toBe('na')
+    expect(unknownJudgment('hosted').checks.ports.status).toBe('na')
+  })
 })
 
 describe('assemblePayload', () => {
@@ -98,6 +105,40 @@ describe('assemblePayload', () => {
     const p = assemblePayload({ scannedAt: '2026-11-18T22:00:00.000Z', target, judgment: j, certs, exposure, vm })
     expect('logVolume' in p).toBe(false)
     expect('inventory' in p).toBe(false)
+    expect(parseSecurityScanPayload(JSON.parse(JSON.stringify(p)), now).ok).toBe(true)
+  })
+})
+
+describe('assemblePayload hosted logVolume', () => {
+  const railway = { name: 'api', type: 'railway-http' as const, projectId: 'p', environmentId: 'e', serviceId: 's' }
+  const auth = { name: 'auth', type: 'supabase-auth' as const, projectRef: 'ref' }
+  const run = (target: TargetConfig, hostedLogVolume?: LogSourceVolume[]) =>
+    assemblePayload({ scannedAt: '2026-11-18T22:00:00.000Z', target, judgment: unknownJudgment('hosted'), certs, exposure, hostedLogVolume })
+
+  it('有設定來源但沒給 hostedLogVolume：每個來源補成 error', () => {
+    const p = run({ ...base, kind: 'hosted', logSources: [railway, auth] })
+    expect(p.logVolume).toEqual([{ source: 'api', error: true }, { source: 'auth', error: true }])
+  })
+  it('只給一個來源：缺的補 error，anomalousHours 被剝除，且通過驗證且無 inventory/deps', () => {
+    const given: LogSourceVolume = { source: 'api', hourly: [{ hour: '2026-11-18T20:00:00.000Z', count: 5 }], anomalousHours: ['2026-11-18T20:00:00.000Z'] }
+    const p = run({ ...base, kind: 'hosted', logSources: [railway, auth] }, [given])
+    expect(p.logVolume).toEqual([
+      { source: 'api', hourly: [{ hour: '2026-11-18T20:00:00.000Z', count: 5 }] },
+      { source: 'auth', error: true },
+    ])
+    expect('inventory' in p).toBe(false)
+    expect('deps' in p).toBe(false)
+    expect(parseSecurityScanPayload(JSON.parse(JSON.stringify(p)), now).ok).toBe(true)
+  })
+  it('沒有 logSources（含空陣列）：省略 logVolume，即使有給 hostedLogVolume', () => {
+    const given: LogSourceVolume[] = [{ source: 'api', hourly: [] }]
+    expect('logVolume' in run({ ...base, kind: 'hosted' }, given)).toBe(false)
+    expect('logVolume' in run({ ...base, kind: 'hosted', logSources: [] }, given)).toBe(false)
+  })
+  it('hosted 帶 logins warn 與 logVolume 通過驗證', () => {
+    const j = unknownJudgment('hosted', { loginFacts: true })
+    j.checks.logins = { status: 'warn', summary: '有失敗登入' }
+    const p = assemblePayload({ scannedAt: '2026-11-18T22:00:00.000Z', target: { ...base, kind: 'hosted', logSources: [auth] }, judgment: j, certs, exposure, hostedLogVolume: [{ source: 'auth', hourly: [] }] })
     expect(parseSecurityScanPayload(JSON.parse(JSON.stringify(p)), now).ok).toBe(true)
   })
 })

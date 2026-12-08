@@ -217,6 +217,22 @@ describe('handleSecurityScan', () => {
     expect(store.listSecurityScans()[0].deps).toBeNull()
   })
 
+  it('hosted 帶 logVolume 三筆歷史後第四筆暴增（6 倍且多出 500 以上）→ logVolume 為 bad', async () => {
+    // 歷史直接植入 store（handler 對 scannedAt 有 2 小時的下限）
+    for (const d of ['2026-11-14', '2026-11-15', '2026-11-16']) {
+      await seed(store, { kind: 'hosted', scannedAt: `${d}T09:00:00.000Z`, logVolume: [{ source: 'api', hourly: hours(d, 100) }] })
+    }
+    const p = payload({
+      kind: 'hosted', inventory: undefined, deps: undefined,
+      logVolume: [{ source: 'api', hourly: hours('2026-11-18', 600) }],
+    })
+    delete (p.checks as Record<string, unknown>).deps
+    const res = await send(store, p)
+    expect(res.status).toBe(201)
+    const checks = (res.body as { checks: Record<string, { status: string }> }).checks
+    expect(checks.logVolume.status).toBe('bad')
+  })
+
   it('vm 快照的 deps 檢查與明細原樣存入，findings 含 deps 那筆', async () => {
     const depsFinding = { check: 'deps', key: 'img:app:GHSA-1', severity: 'high', title: 'app 有高風險套件', recommendation: '升級' }
     const deps = [{

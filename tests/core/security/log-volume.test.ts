@@ -9,11 +9,25 @@ function src(source: string, counts: number[], startHour = 0): LogSourceVolume {
 const hist3 = (counts: number[]) => [0, 1, 2].map(() => [src('nginx', counts)])
 
 describe('evaluateLogVolume', () => {
-  it('hosted 回 na', () => {
-    const r = evaluateLogVolume('hosted', [src('nginx', [100])], [])
-    expect(r.check).toEqual({ status: 'na', summary: '' })
-    expect(r.findings).toEqual([])
-    expect(r.logVolume).toEqual([])
+  it('hosted 沒有來源回 na', () => {
+    for (const cur of [undefined, [] as LogSourceVolume[]]) {
+      const r = evaluateLogVolume('hosted', cur, [])
+      expect(r.check).toEqual({ status: 'na', summary: '' })
+      expect(r.findings).toEqual([])
+      expect(r.logVolume).toEqual([])
+    }
+  })
+  it('hosted 帶來源時與 vm 走同一套評估：基準建立中', () => {
+    const r = evaluateLogVolume('hosted', [src('web', [100])], [[src('web', [100])]])
+    expect(r.check).toEqual({ status: 'unknown', summary: '基準建立中' })
+  })
+  it('hosted 帶來源時與 vm 走同一套評估：暴增為 bad', () => {
+    const hist = [0, 1, 2].map(() => [src('web', [100, 100])])
+    const cur = [src('web', [100, 1000])]
+    const h = evaluateLogVolume('hosted', cur, hist)
+    const v = evaluateLogVolume('vm', cur, hist)
+    expect(h.check.status).toBe('bad')
+    expect(h).toEqual(v)
   })
   it('current 為 undefined 或空陣列回 na', () => {
     expect(evaluateLogVolume('vm', undefined, []).check.status).toBe('na')

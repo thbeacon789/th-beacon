@@ -7,6 +7,10 @@ import { MAX_FINDINGS } from '../constants.ts'
 import type { VmFacts } from './vm-dump.ts'
 
 export interface Judgment { checks: Record<JudgedCheckKey, CheckResult>; findings: Finding[] }
+export type VmLogSource = { name: string; type: 'file' | 'journal' | 'docker'; path?: string; unit?: string; container?: string }
+export type HostedLogSource =
+  | { name: string; type: 'railway-http'; projectId: string; environmentId: string; serviceId: string }
+  | { name: string; type: 'supabase-auth'; projectRef: string }
 export interface TargetConfig {
   service: string
   secretEnv: string
@@ -14,7 +18,9 @@ export interface TargetConfig {
   domains: string[]
   expectedPublicPorts?: number[]
   changesIgnore?: { users?: string[] }
-  logSources?: Array<{ name: string; type: 'file' | 'journal' | 'docker'; path?: string; unit?: string; container?: string }>
+  logSources?: Array<VmLogSource | HostedLogSource>
+  railwayTokenEnv?: string
+  supabaseTokenEnv?: string
   repo?: string
 }
 
@@ -29,11 +35,12 @@ export function applyChangesIgnore(inventory: Inventory, ignore: TargetConfig['c
   }
 }
 
-export function unknownJudgment(kind: ScanKind): Judgment {
+/** hosted 且 opts.loginFacts 為 true 時 logins 為 unknown（判讀失敗），否則維持 na */
+export function unknownJudgment(kind: ScanKind, opts?: { loginFacts?: boolean }): Judgment {
   const unknown: CheckResult = { status: 'unknown', summary: '判讀失敗，無法評估' }
   const na: CheckResult = { status: 'na', summary: '' }
   return {
-    checks: { ports: kind === 'hosted' ? na : unknown, updates: unknown, logins: kind === 'hosted' ? na : unknown },
+    checks: { ports: kind === 'hosted' ? na : unknown, updates: unknown, logins: kind === 'hosted' && !opts?.loginFacts ? na : unknown },
     findings: [],
   }
 }
@@ -51,8 +58,9 @@ export function assemblePayload(args: {
   exposure: ExposureFact[]
   vm?: VmFacts
   deps?: { evaluation: Evaluation; images: ImageDeps[] }
+  hostedLogVolume?: LogSourceVolume[]
 }): SecurityScanPayload {
-  const { scannedAt, target, judgment, certs, exposure, vm, deps } = args
+  const { scannedAt, target, judgment, certs, exposure, vm, deps, hostedLogVolume } = args
   const payload: SecurityScanPayload = {
     scannedAt,
     kind: target.kind,
@@ -61,14 +69,21 @@ export function assemblePayload(args: {
     certs,
     exposure,
   }
-  if (target.kind === 'vm' && vm) {
-    const volumes = vm.logVolume.map(stripVolume)
-    // 設定的來源在收集結果中缺席（例如被 shell 端略過）：補成 error，不可讓它悄悄消失
+  // 設定的來源在收集結果中缺席（例如被 shell 端略過）：補成 error，不可讓它悄悄消失
+  const withVolumes = (collected: LogSourceVolume[]): LogSourceVolume[] => {
+    const volumes = collected.map(stripVolume)
     for (const s of target.logSources ?? []) {
       if (!volumes.some((v) => v.source === s.name)) volumes.push({ source: s.name, error: true })
     }
-    payload.logVolume = volumes
+    return volumes
+  }
+  if (target.kind === 'vm' && vm) {
+    payload.logVolume = withVolumes(vm.logVolume)
     payload.inventory = applyChangesIgnore(vm.inventory, target.changesIgnore)
+  }
+  // hosted 只在有設定 logSources 時帶 logVolume；沒設定則省略欄位（不是空陣列）
+  if (target.kind === 'hosted' && (target.logSources?.length ?? 0) > 0) {
+    payload.logVolume = withVolumes(hostedLogVolume ?? [])
   }
   // deps 由排程端確定性計算，只有 vm 帶；hosted 即使傳入也不寫
   if (target.kind === 'vm' && deps) {
