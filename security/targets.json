@@ -15,5 +15,12 @@
       { "name": "cron", "type": "docker", "container": "cron" },
       { "name": "grid-bot", "type": "docker", "container": "grid-bot" }
     ]
+  },
+  {
+    "service": "trustnel-web",
+    "secretEnv": "BEACON_SECRET_TRUSTNEL_WEB",
+    "kind": "hosted",
+    "domains": ["trustnel.com", "www.trustnel.com", "admin.trustnel.com", "api.trustnel.com"],
+    "repo": "trustnel/trustnel"
   }
 ]
