@@ -1,7 +1,7 @@
 # Trustnel 接入資安監控（hosted 掃描＋每日 log 摘要）設計
 
 日期：2026-12-08
-狀態：待核准
+狀態：已核准（2026-12-08）
 
 ## 意圖與動機
 
@@ -128,7 +128,7 @@ hosted 目標新增選填的 `logSources`，型別與 vm 的分開：
 ]
 ```
 
-權杖放 th-beacon repo secrets，只在掃描 step 注入。**這需要改 workflow**：現行 matrix 只帶 `{service, kind, secretEnv, repo}`（`.github/workflows/security-scan.yml:33`），掃描 step 只注入 `secrets[matrix.target.secretEnv]`（`:115`）。做法是 target 新增選填欄位（例如 `railwayTokenEnv`、`supabaseTokenEnv`，值為 secret 名稱），matrix 一併帶出，掃描 step 以 `secrets[matrix.target.<欄位>]` 注入成固定的環境變數名；未設定時為空字串，收集器視為「該來源未設定」。權杖只需唯讀：Railway 用專案權杖；Supabase 用僅有 `analytics_logs_read` 的權杖（若該方案無法限縮範圍，在文件註明並由使用者決定是否接受）。
+權杖放 th-beacon repo secrets，只在掃描 step 注入。**這需要改 workflow**：現行 matrix 只帶 `{service, kind, secretEnv, repo}`（`.github/workflows/security-scan.yml:33`），掃描 step 只注入 `secrets[matrix.target.secretEnv]`（`:115`）。做法是 target 新增選填欄位（例如 `railwayTokenEnv`、`supabaseTokenEnv`，值為 secret 名稱），matrix 一併帶出，掃描 step 以 `secrets[matrix.target.<欄位>]` 注入成固定的環境變數名；未設定時為空字串，收集器視為「該來源未設定」。權杖只需唯讀：Railway 用專案權杖；Supabase 用僅有 `analytics_logs_read` 的權杖（無法限縮範圍時的處理見「使用者已定案」第 2 點）。
 
 #### 2. 收集（在 GitHub Actions runner 上執行）
 
@@ -185,10 +185,10 @@ rejected: {
 - `docs/api.md` 的資安掃描章節與 `security/targets.example.json` 補上 hosted `logSources`。
 - `skills/onboarding-th-beacon/SKILL.md` 補上「hosted 服務接入資安掃描」的步驟。
 
-## 待使用者決定（階段 B 動工前）
+## 使用者已定案（2026-12-08）
 
-1. **來源 IP 的處理**。Trustnel 的來源 IP 多半是一般家長的個人 IP。提案：`topSources` 只列出次數達門檻（暫定 24 小時內 ≥20 次）的來源，打錯幾次密碼的一般使用者不會被送出平台；達門檻的來源保留完整 IP（遮罩後無法拿去封鎖）。
-2. **Supabase 權杖的範圍**。若實測發現權杖無法限縮到只讀 log（變成整個帳號的管理權限），提案：不把這種權杖放進 th-beacon 的 secrets，`auth` 來源改為暫不做，只上 Railway 來源，並另開一案評估替代取得方式。
+1. **來源 IP 的處理**。Trustnel 的來源 IP 多半是一般家長的個人 IP。定案：`topSources` 只列出次數達門檻（ 24 小時內 ≥20 次）的來源，打錯幾次密碼的一般使用者不會被送出平台；達門檻的來源保留完整 IP（遮罩後無法拿去封鎖）。
+2. **Supabase 權杖的範圍**。若實測發現權杖無法限縮到只讀 log（變成整個帳號的管理權限），定案：不把這種權杖放進 th-beacon 的 secrets，`auth` 來源改為暫不做，只上 Railway 來源，並另開一案評估替代取得方式。
 
 ## 留給實作者決定
 
