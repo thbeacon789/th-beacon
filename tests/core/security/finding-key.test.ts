@@ -15,7 +15,7 @@ describe('normalizeJudgedKey', () => {
     expect(normalizeJudgedKey('updates', 'kernel')).toEqual(FB)
   })
   it('logins', () => {
-    for (const k of ['password-auth', 'root-login', 'failed-spike', 'unexpected-success:203.0.113.5', 'unexpected-success:2001:db8::1']) {
+    for (const k of ['password-auth', 'root-login', 'failed-spike', 'rejected-spike', 'unexpected-success:203.0.113.5', 'unexpected-success:2001:db8::1']) {
       expect(normalizeJudgedKey('logins', k)).toEqual(ok(k))
     }
     for (const bad of ['unexpected-success:', 'unexpected-success:evil host', 'unexpected-success:::::', 'unexpected-success:' + '1'.repeat(46)]) expect(normalizeJudgedKey('logins', bad)).toEqual(FB)

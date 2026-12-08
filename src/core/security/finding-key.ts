@@ -4,7 +4,7 @@ import type { Finding, JudgedCheckKey } from './types.ts'
 
 const PORT_RE = /^(tcp|udp)\/([1-9]\d{0,4})$/
 const UPDATES_KEYS = new Set(['security', 'eol', 'reboot', 'auto-disabled'])
-const LOGINS_KEYS = new Set(['password-auth', 'root-login', 'failed-spike'])
+const LOGINS_KEYS = new Set(['password-auth', 'root-login', 'failed-spike', 'rejected-spike'])
 const UNEXPECTED_PREFIX = 'unexpected-success:'
 const IP_RE = /^[0-9A-Fa-f:.]{1,45}$/
 const isUnexpected = (s: string) => {
