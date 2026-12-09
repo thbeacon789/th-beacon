@@ -17,16 +17,17 @@ import { detectPackageManager, parseNpmAudit, parsePnpmAudit } from '../../src/c
 import type { AuditSummary } from '../../src/core/security/collect/audit.ts'
 import { parseSecurityScanPayload } from '../../src/core/security/payload.ts'
 import { assemblePayload, unknownJudgment } from '../../src/core/security/collect/assemble.ts'
-import type { Judgment, TargetConfig } from '../../src/core/security/collect/assemble.ts'
+import type { HostedLogSource, Judgment, TargetConfig } from '../../src/core/security/collect/assemble.ts'
 import { evaluateDeps } from '../../src/core/security/deps.ts'
 import { planImageScans } from '../../src/core/security/collect/images.ts'
-import type { CertFact, CheckResult, Evaluation, ExposureFact, ImageDeps } from '../../src/core/security/types.ts'
+import type { CertFact, CheckResult, Evaluation, ExposureFact, ImageDeps, LogSourceVolume } from '../../src/core/security/types.ts'
 import { auditEnv, prepareAuditDir } from './lib/audit-run.ts'
 import { fetchCert, isValidDomain, probeDomain, probeLegacyTls } from './lib/external.ts'
 import type { ExposurePath } from './lib/external.ts'
 import { describeInstance, listFirewallRules, runVmCollector } from './lib/gcp.ts'
 import { dockerOsvRunner, scanImages } from './lib/image-scan.ts'
 import type { ImageScanRunner } from './lib/image-scan.ts'
+import { collectHostedLogs } from './lib/hosted-logs.ts'
 import { judge } from './lib/judge.ts'
 import type { JudgeResult } from './lib/judge.ts'
 import { postSigned } from './lib/beacon.ts'
@@ -208,6 +209,64 @@ function dryJudgment(dryDir: string): JudgeResult {
   return { judgment: { checks: j.checks, findings: j.findings }, usage: j.usage ?? null }
 }
 
+/** hosted 目標設定的 log 來源；型別不支援就明確失敗，不靜默略過 */
+function hostedLogSources(target: TargetConfig): HostedLogSource[] {
+  const out: HostedLogSource[] = []
+  for (const src of target.logSources ?? []) {
+    if (src.type !== 'railway-http' && src.type !== 'supabase-auth') {
+      throw new ExitError(2, `hosted 目標不支援的 log 來源類型：'${src.name}'`)
+    }
+    out.push(src)
+  }
+  return out
+}
+
+interface HostedCollected {
+  facts: Record<string, unknown>
+  logVolume?: LogSourceVolume[] // 只在設定了 logSources 時有值
+  logSourcesConfigured: boolean
+  hasLoginFacts: boolean
+}
+
+/** hosted 收集：稽核事實加上（若有設定）log 來源的登入事實。稽核結果另由呼叫端處理。 */
+async function collectHosted(
+  target: TargetConfig, dryDir: string | undefined, outcome: AuditOutcome, now: Date,
+): Promise<HostedCollected> {
+  const facts: Record<string, unknown> = {}
+  if (outcome.kind === 'ok') facts.audit = outcome.audit
+  const sources = hostedLogSources(target)
+  if (sources.length === 0) return { facts, logSourcesConfigured: false, hasLoginFacts: false }
+  const logs = await collectHostedLogs(
+    sources, { RAILWAY_LOG_TOKEN: process.env.RAILWAY_LOG_TOKEN, SUPABASE_LOG_TOKEN: process.env.SUPABASE_LOG_TOKEN },
+    dryDir, now,
+  )
+  if (logs.facts.authAttempts !== undefined) facts.authAttempts = logs.facts.authAttempts
+  if (logs.facts.rejected !== undefined) facts.rejected = logs.facts.rejected
+  return {
+    facts, logVolume: logs.logVolume, logSourcesConfigured: true,
+    hasLoginFacts: logs.facts.authAttempts !== undefined || logs.facts.rejected !== undefined,
+  }
+}
+
+/** hosted 的判讀決策：依「稽核是否可判讀」與「有無登入事實」決定要不要呼叫判讀，再覆寫不可信的欄位 */
+async function judgeHosted(h: HostedCollected, auditNote: string | null, dryDir: string | undefined): Promise<JudgeResult> {
+  const unknownLogins: CheckResult = { status: 'unknown', summary: '來源讀不到' }
+  const fixUp = (r: JudgeResult): JudgeResult => {
+    if (auditNote !== null) r.judgment.checks.updates = { status: 'unknown', summary: auditNote }
+    if (h.logSourcesConfigured && !h.hasLoginFacts) r.judgment.checks.logins = unknownLogins
+    return r
+  }
+  const canJudge = auditNote === null || h.hasLoginFacts
+  if (!canJudge) {
+    return fixUp({ judgment: unknownJudgment('hosted', { loginFacts: h.logSourcesConfigured }), usage: null })
+  }
+  if (dryDir !== undefined) return fixUp(dryJudgment(dryDir))
+  const opts = auditNote === null
+    ? (h.hasLoginFacts ? { judgeLogins: true } : undefined)
+    : { judgeUpdates: false, judgeLogins: true }
+  return fixUp(await judge(h.facts, 'hosted', process.env, opts))
+}
+
 async function main(): Promise<number> {
   const { values } = parseArgs({
     options: { target: { type: 'string' }, 'dry-run': { type: 'string' } },
@@ -230,7 +289,8 @@ async function main(): Promise<number> {
     throw new ExitError(2, '缺少 GCP_PROJECT／GCP_ZONE／GCP_INSTANCE')
   }
 
-  const scannedAt = new Date().toISOString()
+  const scannedDate = new Date()
+  const scannedAt = scannedDate.toISOString()
   const { certs, exposure, incomplete } = await externalChecks(target, dryDir)
   console.log(`外部檢查：憑證 ${certs.length}、暴露面 ${exposure.length}`)
 
@@ -238,6 +298,7 @@ async function main(): Promise<number> {
   let facts: unknown
   let auditNote: string | null = null // 非 null 表示不呼叫判讀，updates 直接填 unknown
   let auditFailed = false
+  let hosted: HostedCollected | undefined
   if (target.kind === 'vm') {
     try {
       const c = collectVm(target, dryDir)
@@ -249,31 +310,35 @@ async function main(): Promise<number> {
     }
   } else {
     const outcome = collectAudit(dryDir)
-    if (outcome.kind === 'ok') facts = { audit: outcome.audit }
-    else if (outcome.kind === 'unsupported') auditNote = '不支援的套件管理器'
-    else {
+    if (outcome.kind === 'unsupported') auditNote = '不支援的套件管理器'
+    else if (outcome.kind === 'failed') {
       console.error(`相依套件稽核失敗：${outcome.reason}`)
       auditNote = '相依套件稽核失敗'
       auditFailed = true
     }
+    hosted = await collectHosted(target, dryDir, outcome, scannedDate)
+    facts = hosted.facts
   }
 
   let judgment: Judgment
   let usage: JudgeResult['usage'] = null
   let judgeFailed = false
-  if (auditNote !== null) {
-    judgment = unknownJudgment('hosted')
-    judgment.checks.updates = { status: 'unknown', summary: auditNote }
-  } else {
-    try {
+  const loginFacts = hosted?.logSourcesConfigured ?? false
+  try {
+    if (hosted) {
+      const r = await judgeHosted(hosted, auditNote, dryDir)
+      judgment = r.judgment
+      usage = r.usage
+    } else {
       const r = dryDir !== undefined ? dryJudgment(dryDir) : await judge(facts, target.kind, process.env)
       judgment = r.judgment
       usage = r.usage
-    } catch (e) {
-      console.error(`判讀失敗：${brief(e)}`)
-      judgment = unknownJudgment(target.kind)
-      judgeFailed = true
     }
+  } catch (e) {
+    console.error(`判讀失敗：${brief(e)}`)
+    judgment = unknownJudgment(target.kind, { loginFacts })
+    if (auditNote !== null) judgment.checks.updates = { status: 'unknown', summary: auditNote }
+    judgeFailed = true
   }
   const line = (k: 'ports' | 'updates' | 'logins'): string => {
     const c: CheckResult = judgment.checks[k]
@@ -287,7 +352,7 @@ async function main(): Promise<number> {
   const depsOutcome = vm ? collectDeps(vm, dryDir) : undefined
   let deps = depsOutcome && { evaluation: depsOutcome.evaluation, images: depsOutcome.images }
   let depsFailed = (depsOutcome?.failed ?? 0) > 0
-  let payload = assemblePayload({ scannedAt, target, judgment, certs, exposure, vm, deps })
+  let payload = assemblePayload({ scannedAt, target, judgment, certs, exposure, vm, deps, hostedLogVolume: hosted?.logVolume })
   let check = parseSecurityScanPayload(payload, new Date())
   // 錯誤落在 deps 欄位：問題在映像檔掃描輸出而非判讀，不可歸咎判讀（會讓 ports／updates／logins 白白變 unknown）。
   // 每個映像檔改成帶 error，deps 重算為 unknown 後再驗一次。
@@ -297,15 +362,16 @@ async function main(): Promise<number> {
     const images = deps.images.map((i) => ({ image: i.image, digest: i.digest, containers: i.containers, error: 'deps 輸出未通過驗證' }))
     deps = { evaluation: evaluateDeps({ images }), images }
     depsFailed = true
-    payload = assemblePayload({ scannedAt, target, judgment, certs, exposure, vm, deps })
+    payload = assemblePayload({ scannedAt, target, judgment, certs, exposure, vm, deps, hostedLogVolume: hosted?.logVolume })
     check = parseSecurityScanPayload(payload, new Date())
   }
   // 剩下的錯誤若全是 deps 的，換成 unknown 判讀也救不了，不要歸咎判讀
-  if (!check.ok && auditNote === null && !judgeFailed && check.errors.some((e) => !isDepsError(e))) {
+  if (!check.ok && (auditNote === null || hosted?.hasLoginFacts === true) && !judgeFailed && check.errors.some((e) => !isDepsError(e))) {
     console.error(`判讀輸出未通過驗證，改用 unknown：${check.errors.slice(0, 5).join('；')}`)
-    judgment = unknownJudgment(target.kind)
+    judgment = unknownJudgment(target.kind, { loginFacts })
+    if (auditNote !== null) judgment.checks.updates = { status: 'unknown', summary: auditNote }
     judgeFailed = true
-    payload = assemblePayload({ scannedAt, target, judgment, certs, exposure, vm, deps })
+    payload = assemblePayload({ scannedAt, target, judgment, certs, exposure, vm, deps, hostedLogVolume: hosted?.logVolume })
     check = parseSecurityScanPayload(payload, new Date())
   }
   if (!check.ok) {

@@ -17,6 +17,15 @@ const VM_TARGET = {
   expectedPublicPorts: [80, 443], changesIgnore: { users: ['alice'] },
 }
 const HOSTED_TARGET = { service: 'hostedsvc', secretEnv: 'X', kind: 'hosted', domains: ['www.example.test'] }
+const LOG_SOURCES = [
+  { name: 'api-http', type: 'railway-http', projectId: 'p', environmentId: 'e', serviceId: 's' },
+  { name: 'auth', type: 'supabase-auth', projectRef: 'r' },
+]
+const HOSTED_LOGS_TARGET = { ...HOSTED_TARGET, service: 'hostedlogs', logSources: LOG_SOURCES }
+const BAD_SOURCE_TARGET = {
+  ...HOSTED_TARGET, service: 'badsource', logSources: [{ name: 'x', type: 'journal', unit: 'ssh' }],
+}
+const FAKE_TOKENS = { RAILWAY_LOG_TOKEN: 'fake-railway-token-7c1e', SUPABASE_LOG_TOKEN: 'fake-supabase-token-4b8d' }
 
 interface Run { code: number | null; stdout: string; stderr: string }
 
@@ -26,7 +35,7 @@ describe('scripts/security/scan.mts', () => {
 
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secscan-'))
-    fs.writeFileSync(path.join(dir, 'targets.json'), JSON.stringify([VM_TARGET, HOSTED_TARGET]))
+    fs.writeFileSync(path.join(dir, 'targets.json'), JSON.stringify([VM_TARGET, HOSTED_TARGET, HOSTED_LOGS_TARGET, BAD_SOURCE_TARGET]))
   })
   afterEach(async () => {
     await server?.close()
@@ -59,7 +68,7 @@ describe('scripts/security/scan.mts', () => {
   }
 
   /** 複製 fixture 到暫存目錄以便刪改檔案 */
-  function fixture(name: 'vm' | 'hosted', mutate?: (d: string) => void): string {
+  function fixture(name: 'vm' | 'hosted' | 'hosted-logs', mutate?: (d: string) => void): string {
     const d = path.join(dir, `fx-${name}`)
     fs.cpSync(path.join(FIX, name), d, { recursive: true })
     mutate?.(d)
@@ -268,6 +277,99 @@ describe('scripts/security/scan.mts', () => {
     expect(r.code).toBe(1)
     const body = JSON.parse(scans()[0].body)
     expect(body.checks.updates).toEqual({ status: 'unknown', summary: '相依套件稽核失敗' })
+  })
+
+  describe('hosted 帶 logSources', () => {
+    const runLogs = (d: string) => run(['--target', 'hostedlogs', '--dry-run', d], FAKE_TOKENS)
+
+    it('兩個來源都讀得到：logVolume 兩筆、logins 非 na、ports 為 na，payload 通過驗證', async () => {
+      await start(okHandler)
+      const r = await runLogs(fixture('hosted-logs'))
+      expect(r.code, r.stdout + r.stderr).toBe(0)
+      const body = JSON.parse(scans()[0].body)
+      expect(body.logVolume).toHaveLength(2)
+      expect(body.checks.logins.status).not.toBe('na')
+      expect(body.checks.ports.status).toBe('na')
+      expect(parseSecurityScanPayload(body, new Date()).ok).toBe(true)
+    })
+
+    it('一個來源讀不到：該來源 error，另一個正常，exit 0，logins 照常判讀', async () => {
+      await start(okHandler)
+      const d = fixture('hosted-logs', (x) => fs.rmSync(path.join(x, 'logs-auth.json')))
+      const r = await runLogs(d)
+      expect(r.code, r.stdout + r.stderr).toBe(0)
+      const body = JSON.parse(scans()[0].body)
+      const auth = body.logVolume.find((v: { source: string }) => v.source === 'auth')
+      const api = body.logVolume.find((v: { source: string }) => v.source === 'api-http')
+      expect(auth.error).toBe(true)
+      expect(api.error).toBeUndefined()
+      expect(body.checks.logins.status).toBe('ok')
+    })
+
+    it('稽核正常但兩個來源都讀不到：logins 為 unknown「來源讀不到」，updates 照常判讀', async () => {
+      await start(okHandler)
+      const d = fixture('hosted-logs', (x) => {
+        fs.rmSync(path.join(x, 'logs-auth.json'))
+        fs.rmSync(path.join(x, 'logs-api-http.json'))
+      })
+      const r = await runLogs(d)
+      expect(r.code, r.stdout + r.stderr).toBe(0)
+      const body = JSON.parse(scans()[0].body)
+      expect(body.checks.logins).toEqual({ status: 'unknown', summary: '來源讀不到' })
+      expect(body.checks.updates.status).not.toBe('unknown')
+      expect(parseSecurityScanPayload(body, new Date()).ok).toBe(true)
+    })
+
+    it('稽核失敗且有 log：updates 為 unknown＋稽核失敗，logins 取判讀結果', async () => {
+      await start(okHandler)
+      const d = fixture('hosted-logs', (x) => fs.rmSync(path.join(x, 'audit.json')))
+      const r = await runLogs(d)
+      expect(r.code).toBe(1)
+      const body = JSON.parse(scans()[0].body)
+      expect(body.checks.updates).toEqual({ status: 'unknown', summary: '相依套件稽核失敗' })
+      expect(body.checks.logins.status).not.toBe('unknown')
+      expect(body.checks.logins.status).not.toBe('na')
+    })
+
+    it('稽核失敗且兩個來源都讀不到：updates 為 unknown＋稽核失敗，logins 為 unknown「來源讀不到」', async () => {
+      await start(okHandler)
+      const d = fixture('hosted-logs', (x) => {
+        fs.rmSync(path.join(x, 'audit.json'))
+        fs.rmSync(path.join(x, 'logs-auth.json'))
+        fs.rmSync(path.join(x, 'logs-api-http.json'))
+      })
+      const r = await runLogs(d)
+      expect(r.code).toBe(1)
+      const body = JSON.parse(scans()[0].body)
+      expect(body.checks.updates).toEqual({ status: 'unknown', summary: '相依套件稽核失敗' })
+      expect(body.checks.logins).toEqual({ status: 'unknown', summary: '來源讀不到' })
+    })
+
+    it('判讀失敗（無 judgment.json）：logins 為 unknown 而非 na，exit 1', async () => {
+      await start(okHandler)
+      const d = fixture('hosted-logs', (x) => fs.rmSync(path.join(x, 'judgment.json')))
+      const r = await runLogs(d)
+      expect(r.code).toBe(1)
+      const body = JSON.parse(scans()[0].body)
+      expect(body.checks.logins.status).toBe('unknown')
+      expect(body.checks.updates.status).toBe('unknown')
+    })
+
+    it('輸出不含權杖與 fixture 內的 IP', async () => {
+      await start(okHandler)
+      const r = await runLogs(fixture('hosted-logs'))
+      const out = r.stdout + r.stderr
+      for (const t of Object.values(FAKE_TOKENS)) expect(out).not.toContain(t)
+      expect(out).not.toContain('203.0.113.')
+    })
+
+    it('logSources 含不支援的 type：exit 2，stderr 提到來源名稱，不推送', async () => {
+      await start(okHandler)
+      const r = await run(['--target', 'badsource', '--dry-run', fixture('hosted-logs')], FAKE_TOKENS)
+      expect(r.code).toBe(2)
+      expect(r.stderr).toContain("'x'")
+      expect(server!.requests).toHaveLength(0)
+    })
   })
 
   it('缺 BEACON_SECRET 時 exit 2 且不推送', async () => {
