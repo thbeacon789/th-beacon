@@ -94,6 +94,12 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('rejected-spike')
     expect(p).toContain('unknown')
   })
+  it('hosted 段落說明 unavailableSources：讀不到的資料缺席不代表為 0，沒設定的來源不在其中', () => {
+    const p = buildSystemPrompt('hosted', { judgeLogins: true })
+    expect(p).toContain('unavailableSources')
+    expect(p).toContain('不代表數量為 0')
+    expect(p).toContain('沒設定的來源不會出現在這裡')
+  })
 })
 
 describe('judge hosted logins', () => {

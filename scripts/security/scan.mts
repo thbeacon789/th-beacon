@@ -226,6 +226,7 @@ interface HostedCollected {
   logVolume?: LogSourceVolume[] // 只在設定了 logSources 時有值
   logSourcesConfigured: boolean
   hasLoginFacts: boolean
+  hasUnavailableSource: boolean // 有任一個已設定的 log 來源讀不到
 }
 
 /** hosted 收集：稽核事實加上（若有設定）log 來源的登入事實。稽核結果另由呼叫端處理。 */
@@ -235,25 +236,31 @@ async function collectHosted(
   const facts: Record<string, unknown> = {}
   if (outcome.kind === 'ok') facts.audit = outcome.audit
   const sources = hostedLogSources(target)
-  if (sources.length === 0) return { facts, logSourcesConfigured: false, hasLoginFacts: false }
+  if (sources.length === 0) return { facts, logSourcesConfigured: false, hasLoginFacts: false, hasUnavailableSource: false }
   const logs = await collectHostedLogs(
     sources, { RAILWAY_LOG_TOKEN: process.env.RAILWAY_LOG_TOKEN, SUPABASE_LOG_TOKEN: process.env.SUPABASE_LOG_TOKEN },
     dryDir, now,
   )
   if (logs.facts.authAttempts !== undefined) facts.authAttempts = logs.facts.authAttempts
   if (logs.facts.rejected !== undefined) facts.rejected = logs.facts.rejected
+  // 讀不到的來源名稱交給判讀（缺席的資料不代表 0）；沒有讀不到的來源時不放這個 key
+  if (logs.facts.unavailableSources !== undefined) facts.unavailableSources = logs.facts.unavailableSources
   return {
     facts, logVolume: logs.logVolume, logSourcesConfigured: true,
     hasLoginFacts: logs.facts.authAttempts !== undefined || logs.facts.rejected !== undefined,
+    hasUnavailableSource: logs.logVolume.some((v) => v.error === true),
   }
 }
 
 /** hosted 的判讀決策：依「稽核是否可判讀」與「有無登入事實」決定要不要呼叫判讀，再覆寫不可信的欄位 */
 async function judgeHosted(h: HostedCollected, auditNote: string | null, dryDir: string | undefined): Promise<JudgeResult> {
   const unknownLogins: CheckResult = { status: 'unknown', summary: '來源讀不到' }
+  const partialLogins: CheckResult = { status: 'unknown', summary: '部分來源讀不到' }
   const fixUp = (r: JudgeResult): JudgeResult => {
     if (auditNote !== null) r.judgment.checks.updates = { status: 'unknown', summary: auditNote }
     if (h.logSourcesConfigured && !h.hasLoginFacts) r.judgment.checks.logins = unknownLogins
+    // 部分來源讀不到：判讀為 ok 不能代表登入面沒事；warn／bad 是已看到的異常，照原樣保留
+    else if (h.hasUnavailableSource && r.judgment.checks.logins.status === 'ok') r.judgment.checks.logins = partialLogins
     return r
   }
   const canJudge = auditNote === null || h.hasLoginFacts
@@ -296,7 +303,7 @@ async function main(): Promise<number> {
 
   let vm: VmFacts | undefined
   let facts: unknown
-  let auditNote: string | null = null // 非 null 表示不呼叫判讀，updates 直接填 unknown
+  let auditNote: string | null = null // 非 null 表示 updates 直接填 unknown；有登入事實時仍會呼叫判讀 logins
   let auditFailed = false
   let hosted: HostedCollected | undefined
   if (target.kind === 'vm') {

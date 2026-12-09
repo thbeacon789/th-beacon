@@ -221,6 +221,27 @@ describe('collectHostedLogs 線上', () => {
     expect(r.logVolume[0].hourly).toBeDefined()
   })
 
+  it('有來源讀不到時 facts.unavailableSources 列出名稱；全部讀得到時沒有這個 key', async () => {
+    const ok = routed(happyRailway)
+    const r1 = await collectHostedLogs(SOURCES, ENV, undefined, NOW, ok.impl)
+    expect(r1.facts).not.toHaveProperty('unavailableSources')
+    const half = routed(happyRailway, () => new Response('nope', { status: 401 }))
+    const r2 = await collectHostedLogs(SOURCES, ENV, undefined, NOW, half.impl)
+    expect(r2.facts.unavailableSources).toEqual(['auth'])
+    const only = routed(happyRailway)
+    const r3 = await collectHostedLogs([RAIL], ENV, undefined, NOW, only.impl) // 只設定一種來源：另一種不算讀不到
+    expect(r3.facts).not.toHaveProperty('unavailableSources')
+  })
+
+  it('Supabase topSources 有格式不符的列 → 該來源 error，不當成「沒有集中來源」', async () => {
+    const bad = { result: [{ ip: '203.0.113.9', n: 30 }, { ip: 'garbage', n: 99 }] }
+    const { impl } = routed(happyRailway, (_c, n) => json(n === 3 ? bad : supa[['hourly', 'failed', 'topSources'][n - 1]]))
+    const r = await collectHostedLogs(SOURCES, ENV, undefined, NOW, impl)
+    expect(r.logVolume[1]).toEqual({ source: 'auth', error: true })
+    expect(r.facts.authAttempts).toBeUndefined()
+    expectNoLeak(r)
+  })
+
   it('權杖為空字串或未設定 → error 且不對該平台發請求', async () => {
     const { impl, calls } = routed(happyRailway)
     const r = await collectHostedLogs(SOURCES, { RAILWAY_LOG_TOKEN: '' }, undefined, NOW, impl)

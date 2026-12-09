@@ -39,6 +39,7 @@ const HOSTED_LOGINS_SECTION = `
 - topSources 只列出 24 小時內達 20 次的來源；空陣列代表沒有來源達門檻。
 - 這是面向大眾的服務，每天有零星失敗與被拒是常態，logins 應為 ok。要標記（warn）的是：集中在少數來源的大量失敗，或集中在配對與 PIN 驗證路徑的大量被拒。
 - authAttempts 或 rejected 欄位缺席代表該來源本次讀不到，不可當成「沒有異常」；兩者皆缺席時 logins 給 unknown，只缺一個時依另一個判讀並在 summary 註明。
+- unavailableSources 列出有設定但這次讀不到的來源，對應的資料缺席不代表數量為 0；沒設定的來源不會出現在這裡。只設定一種來源的目標，另一種的欄位缺席且不在 unavailableSources 裡，不應當成讀不到。
 - hosted 的 logins 發現只允許兩個 key：\`failed-spike\`（登入失敗集中於少數來源）、\`rejected-spike\`（被拒請求集中於少數來源，或集中於配對／PIN 驗證路徑）。不得使用 password-auth、root-login、unexpected-success。`
 
 export interface JudgeOpts { judgeLogins?: boolean; judgeUpdates?: boolean }

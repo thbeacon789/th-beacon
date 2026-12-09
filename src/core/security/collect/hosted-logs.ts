@@ -180,13 +180,15 @@ export function parseSupabaseFailed(raw: unknown): number | null {
   return nonNegInt(failed) ? failed : null
 }
 
+/** 任一列格式不符（ip 不是合法 IP、n 非法、非物件）就整體回 null：丟列會讓「集中來源」被低估成 0 */
 export function parseSupabaseTopSources(raw: unknown): Array<{ ip: string; count: number }> | null {
   const rows = supabaseRows(raw)
-  if (rows === null) return null
+  if (rows === null || rows.length !== (raw as { result: unknown[] }).result.length) return null
   const out: Array<{ ip: string; count: number }> = []
   for (const row of rows) {
     const { ip, n } = row
-    if (typeof ip !== 'string' || !IP_RE.test(ip) || !nonNegInt(n) || n < SOURCE_MIN_COUNT) continue
+    if (typeof ip !== 'string' || !IP_RE.test(ip) || !nonNegInt(n)) return null
+    if (n < SOURCE_MIN_COUNT) continue // 格式合法但未達門檻（SQL 已有 having，這是保險）
     out.push({ ip, count: n })
   }
   return out.sort((a, b) => b.count - a.count || (a.ip < b.ip ? -1 : a.ip > b.ip ? 1 : 0)).slice(0, TOP_N)

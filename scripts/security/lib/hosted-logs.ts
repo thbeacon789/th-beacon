@@ -13,7 +13,7 @@ import type { LogSourceVolume } from '../../../src/core/security/types.ts'
 
 export interface HostedLogs {
   logVolume: LogSourceVolume[] // 每個傳入的來源恰好一筆，順序同傳入
-  facts: { authAttempts?: AuthAttemptsSummary; rejected?: RejectedSummary }
+  facts: { authAttempts?: AuthAttemptsSummary; rejected?: RejectedSummary; unavailableSources?: string[] }
 }
 
 export const MAX_PAGES = 200
@@ -239,5 +239,8 @@ export async function collectHostedLogs(
       console.log(`log 來源 ${s.name}：讀不到（${reason}）`)
     }
   }
+  // 有設定但讀不到的來源：只在有時才放這個 key（沒設定的來源不會出現）
+  const unavailable = logVolume.filter((v) => v.error === true).map((v) => v.source)
+  if (unavailable.length > 0) facts.unavailableSources = unavailable
   return { logVolume, facts }
 }

@@ -293,7 +293,7 @@ describe('scripts/security/scan.mts', () => {
       expect(parseSecurityScanPayload(body, new Date()).ok).toBe(true)
     })
 
-    it('一個來源讀不到：該來源 error，另一個正常，exit 0，logins 照常判讀', async () => {
+    it('一個來源讀不到：該來源 error，另一個正常，exit 0，判讀為 ok 時 logins 改為 unknown「部分來源讀不到」', async () => {
       await start(okHandler)
       const d = fixture('hosted-logs', (x) => fs.rmSync(path.join(x, 'logs-auth.json')))
       const r = await runLogs(d)
@@ -303,7 +303,30 @@ describe('scripts/security/scan.mts', () => {
       const api = body.logVolume.find((v: { source: string }) => v.source === 'api-http')
       expect(auth.error).toBe(true)
       expect(api.error).toBeUndefined()
-      expect(body.checks.logins.status).toBe('ok')
+      expect(body.checks.logins).toEqual({ status: 'unknown', summary: '部分來源讀不到' })
+      expect(parseSecurityScanPayload(body, new Date()).ok).toBe(true)
+    })
+
+    it('一個來源讀不到但判讀為 warn：保留 warn 與原 summary', async () => {
+      await start(okHandler)
+      const d = fixture('hosted-logs', (x) => {
+        fs.rmSync(path.join(x, 'logs-auth.json'))
+        const p = path.join(x, 'judgment.json')
+        const j = JSON.parse(fs.readFileSync(p, 'utf8'))
+        j.checks.logins = { status: 'warn', summary: '被拒請求集中於少數來源' }
+        fs.writeFileSync(p, JSON.stringify(j))
+      })
+      const r = await runLogs(d)
+      expect(r.code, r.stdout + r.stderr).toBe(0)
+      const body = JSON.parse(scans()[0].body)
+      expect(body.checks.logins).toEqual({ status: 'warn', summary: '被拒請求集中於少數來源' })
+    })
+
+    it('所有來源都讀得到：logins 保留判讀的 ok', async () => {
+      await start(okHandler)
+      const r = await runLogs(fixture('hosted-logs'))
+      expect(r.code, r.stdout + r.stderr).toBe(0)
+      expect(JSON.parse(scans()[0].body).checks.logins.status).toBe('ok')
     })
 
     it('稽核正常但兩個來源都讀不到：logins 為 unknown「來源讀不到」，updates 照常判讀', async () => {

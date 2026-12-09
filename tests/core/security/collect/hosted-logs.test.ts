@@ -223,15 +223,24 @@ describe('Supabase 解析', () => {
   it('parseSupabaseTopSources', () => {
     expect(parseSupabaseTopSources(fx.responses.topSources)).toEqual([])
     const rows = [
-      { ip: '203.0.113.1', n: 19 },
-      { ip: 'not an ip!', n: 99 },
+      { ip: '203.0.113.1', n: 19 }, // 格式合法但未達門檻：略過
       ...Array.from({ length: 12 }, (_, i) => ({ ip: `10.0.0.${i}`, n: 40 - i })),
     ]
     const out = parseSupabaseTopSources({ result: rows })!
     expect(out).toHaveLength(10)
     expect(out[0]).toEqual({ ip: '10.0.0.0', count: 40 })
-    expect(out.some((s) => s.ip === '203.0.113.1' || s.ip === 'not an ip!')).toBe(false)
+    expect(out.some((s) => s.ip === '203.0.113.1')).toBe(false)
     expect(parseSupabaseTopSources({ error: 'x' })).toBeNull()
+    expect(parseSupabaseTopSources({ result: [] })).toEqual([])
+  })
+  it('parseSupabaseTopSources：任一列格式不符 → 整體 null（不可丟列後當成集中來源為 0）', () => {
+    const good = { ip: '10.0.0.1', n: 40 }
+    expect(parseSupabaseTopSources({ result: [good, { ip: 'not an ip!', n: 99 }] })).toBeNull()
+    expect(parseSupabaseTopSources({ result: [good, { ip: 5, n: 99 }] })).toBeNull()
+    expect(parseSupabaseTopSources({ result: [good, { ip: '10.0.0.2', n: -1 }] })).toBeNull()
+    expect(parseSupabaseTopSources({ result: [good, { ip: '10.0.0.2', n: 25.5 }] })).toBeNull()
+    expect(parseSupabaseTopSources({ result: [good, { ip: '10.0.0.2', n: '30' }] })).toBeNull()
+    expect(parseSupabaseTopSources({ result: [good, 'junk'] })).toBeNull()
   })
   it('error fixture 餵給三個解析函式都回 null', () => {
     expect(parseSupabaseHourly(err)).toBeNull()
