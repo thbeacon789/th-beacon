@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { HostedLogSource } from '../../../src/core/security/collect/assemble.ts'
 import {
-  deploymentsInWindow, hourlyCounts, parseRailwayDeployments, parseRailwayHttpPage, parseSupabaseFailed,
+  hourlyCounts, parseRailwayDeployments, parseRailwayHttpPage, parseSupabaseFailed,
   parseSupabaseHourly, parseSupabaseTopSources, summarizeRejected, supabaseAuthQueries,
 } from '../../../src/core/security/collect/hosted-logs.ts'
 import type { AuthAttemptsSummary, HttpRecord, RejectedSummary } from '../../../src/core/security/collect/hosted-logs.ts'
@@ -124,15 +124,18 @@ async function collectRailway(
   s: Extract<HostedLogSource, { type: 'railway-http' }>, token: string | undefined, dryDir: string | undefined, now: Date, fetchImpl: Fetch,
 ): Promise<{ records: HttpRecord[] }> {
   const io = await railwayIo(s, token, dryDir, now, fetchImpl)
-  const startMs = io.now.getTime() - DAY_MS
+  const nowMs = io.now.getTime()
+  const startMs = nowMs - DAY_MS
   const deps = parseRailwayDeployments(await io.deployments())
   if (deps === null) throw bad()
-  const ids = deploymentsInWindow(deps, new Date(startMs).toISOString())
-  if (ids === null) throw new SourceError('deployment 清單無法涵蓋視窗')
 
+  // 由新到舊逐一查詢每個 deployment（不依賴 status），直到某個 deployment 讀到早於視窗起點的紀錄為止
   const records: HttpRecord[] = []
   let pages = 0
-  for (const id of ids) {
+  let covered = false
+  for (const dep of deps) {
+    const id = dep.id
+    let reachedAny = false
     let anchor = io.now.toISOString()
     let anchorCount = 0 // 上一頁中 at 等於錨點的筆數：下一頁尾端會重複出現這麼多筆
     for (;;) {
@@ -152,18 +155,23 @@ async function collectRailway(
         if (Number.isNaN(t)) continue // 無法解析的時間不計入、不當錨點
         if (t < oldestMs) { oldestMs = t; oldest = r }
         if (t < startMs) reachedStart = true
-        else kept.push(r)
+        else if (t <= nowMs) kept.push(r) // 晚於 now 的紀錄不計入
       }
       // 有列卻完全無法解析：無法判斷是否讀完，不可回部分筆數
       if (oldest === undefined) throw bad()
       records.push(...kept)
-      if (reachedStart) break
+      if (reachedStart) { reachedAny = true; break }
       // 去重後仍停在錨點：同一 timestamp 的列多到一頁放不完，無法往前推進
       if (oldest.at === anchor) throw new SourceError('分頁無法推進')
       anchor = oldest.at
       anchorCount = rows.filter((r) => r.at === anchor).length
     }
+    if (reachedAny) { covered = true; break }
   }
+  // 清單用完仍沒有任何 deployment 涵蓋視窗起點（含清單為空）：不可回部分筆數
+  if (!covered) throw new SourceError('deployment 清單無法涵蓋視窗')
+  // 24 小時零請求本身就是異常（也擋住清單排序改變造成的靜默 0 筆）
+  if (records.length === 0) throw new SourceError('視窗內沒有任何紀錄')
   return { records }
 }
 

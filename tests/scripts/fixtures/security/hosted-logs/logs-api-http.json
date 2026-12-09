@@ -3378,6 +3378,23 @@
             }
           ]
         }
+      },
+      {
+        "data": {
+          "httpLogs": [
+            {
+              "timestamp": "2026-12-08T05:00:00.000000001Z",
+              "requestId": "req-000001",
+              "method": "GET",
+              "path": "/viewer/config",
+              "host": "api.example.com",
+              "httpStatus": 200,
+              "srcIp": "203.0.113.2",
+              "clientUa": "ExampleClient/1.0",
+              "totalDuration": 5
+            }
+          ]
+        }
       }
     ]
   }

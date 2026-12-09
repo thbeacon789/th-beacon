@@ -54,6 +54,8 @@ const happyRailway = (c: Call): Response => {
   const a = c.body!.variables.a
   if (a === '2026-12-09T06:25:00.000Z') return json(railwayHttp.pages[0])
   if (a === '2026-12-09T06:00:48.715529922Z') return json(railwayHttp.pages[1])
+  // 第二頁最舊 05:44 之前：一筆早於視窗起點（2026-12-08T06:25）的列，代表視窗起點已被涵蓋
+  if (a === railwayHttp.pages[1].data.httpLogs[0].timestamp) return json(page([{ timestamp: '2026-12-08T05:00:00.000000001Z' }]))
   return json({ data: { httpLogs: [] } })
 }
 
@@ -107,7 +109,7 @@ describe('collectHostedLogs 線上', () => {
     const { impl, calls } = routed(happyRailway)
     const r = await collectHostedLogs([RAIL], ENV, undefined, NOW, impl)
     const logCalls = calls.filter((c) => c.body!.query.includes('httpLogs('))
-    expect(logCalls).toHaveLength(3) // 第三次：第二頁最舊 05:44 之前沒有資料（空頁結束）
+    expect(logCalls).toHaveLength(3) // 第三次：第二頁最舊 05:44 之前有一筆早於視窗起點的列（涵蓋視窗，停止）
     expect(logCalls[0].body!.variables.a).toBe('2026-12-09T06:25:00.000Z')
     expect(logCalls[0].body!.variables.b).toBe(5000)
     expect(logCalls[1].body!.variables.a).toBe('2026-12-09T06:00:48.715529922Z')
@@ -129,7 +131,7 @@ describe('collectHostedLogs 線上', () => {
     expect(calls.filter((c) => c.body!.query.includes('httpLogs('))).toHaveLength(1)
   })
 
-  it('Railway：兩個 deployment 都在視窗內時兩個都查，筆數相加', async () => {
+  it('Railway：新 deployment 讀不到早於視窗起點的列時繼續查更舊的，筆數相加', async () => {
     const { impl, calls } = routed((c) => {
       if (c.body!.query.includes('deployments(')) {
         return json(depsOf(['new', '2026-12-09T03:00:00Z'], ['old', '2026-12-01T00:00:00Z']))
@@ -139,7 +141,7 @@ describe('collectHostedLogs 線上', () => {
       if (a !== '2026-12-09T06:25:00.000Z') return json(page([]))
       return json(page(d === 'new'
         ? [{ timestamp: '2026-12-09T04:00:00.000000001Z' }, { timestamp: '2026-12-09T05:00:00.000000001Z' }]
-        : [{ timestamp: '2026-12-09T01:00:00.000000001Z' }]))
+        : [{ timestamp: '2026-12-09T01:00:00.000000001Z' }, { timestamp: '2026-12-08T05:00:00.000000001Z' }])) // old 含早於視窗起點的列
     })
     const r = await collectHostedLogs([RAIL], ENV, undefined, NOW, impl)
     expect(r.logVolume[0].hourly!.reduce((n, h) => n + h.count, 0)).toBe(3)
@@ -233,7 +235,7 @@ describe('collectHostedLogs 線上', () => {
       const v = c.body!.variables as { i?: { serviceId: string }; a?: string }
       if (c.body!.query.includes('deployments(')) return json(depsOf([v.i!.serviceId, '2026-12-01T00:00:00Z']))
       const st = c.body!.variables.d === 's' ? 401 : 403
-      return json(c.body!.variables.a === '2026-12-09T06:25:00.000Z' ? page([{ timestamp: '2026-12-09T05:00:00.000000001Z', httpStatus: st }]) : page([]))
+      return json(c.body!.variables.a === '2026-12-09T06:25:00.000Z' ? page([{ timestamp: '2026-12-09T05:00:00.000000001Z', httpStatus: st }, { timestamp: '2026-12-08T05:00:00.000000001Z', httpStatus: st }]) : page([]))
     })
     const r = await collectHostedLogs([RAIL, second], ENV, undefined, NOW, impl2)
     expect(r.logVolume.map((v) => v.source)).toEqual(['api-http', 'api-2'])
@@ -268,11 +270,16 @@ describe('Railway 分頁邊界', () => {
   const early = '2026-12-09T02:00:00.000000001Z'
   const run = (pages: Array<unknown>) => {
     let n = 0
-    const m = routed((c) => (c.body!.query.includes('deployments(') ? json(depsOf(['d1', '2026-12-01T00:00:00Z'])) : json(pages[n++] ?? page([]))))
+    // d1 為被測分頁；d2 只提供一筆早於視窗起點的列（涵蓋證明），不影響筆數
+    const m = routed((c) => {
+      if (c.body!.query.includes('deployments(')) return json(depsOf(['d1', '2026-12-09T01:00:00Z'], ['d2', '2026-12-01T00:00:00Z']))
+      if (c.body!.variables.d === 'd2') return json(page([{ timestamp: '2026-12-08T05:00:00.000000001Z' }]))
+      return json(pages[n++] ?? page([]))
+    })
     return collectHostedLogs([RAIL], ENV, undefined, NOW, m.impl).then((r) => ({ r, calls: m.calls }))
   }
   const total = (r: { logVolume: Array<{ hourly?: Array<{ count: number }> }> }) => r.logVolume[0].hourly!.reduce((n, h) => n + h.count, 0)
-  const logCalls = (calls: Call[]) => calls.filter((c) => c.body!.query.includes('httpLogs(')).length
+  const logCalls = (calls: Call[]) => calls.filter((c) => c.body!.query.includes('httpLogs(') && c.body!.variables.d === 'd1').length
 
   it('第二頁只剩錨點本身 → 去重後為空，正常結束', async () => {
     const { r, calls } = await run([page([{ timestamp: A }, { timestamp: B }]), page([{ timestamp: A }])])
@@ -313,13 +320,88 @@ describe('Railway 分頁邊界', () => {
   })
 })
 
+describe('Railway deployment 選取與視窗涵蓋', () => {
+  const NOW2 = new Date('2026-12-08T22:07:00.000Z') // 視窗起點 2026-12-07T22:07Z
+  const PRE = '2026-12-07T20:00:00.000000001Z' // 早於視窗起點
+  const IN = (h: number) => `2026-12-08T${String(h).padStart(2, '0')}:00:00.000000001Z`
+  const ids = (n: number) => `00000000-0000-4000-8000-00000000000${n}`
+  const NOW_ISO = '2026-12-08T22:07:00.000Z'
+
+  /** 每個 deployment 的第一頁（錨點為 now）回指定列，其後回空頁；記錄被查詢的 deployment */
+  function byDeployment(rows: Record<string, Array<{ timestamp: string; httpStatus?: number }>>, list: unknown = deployments) {
+    return routed((c) => {
+      if (c.body!.query.includes('deployments(')) return json(list)
+      const d = String(c.body!.variables.d)
+      return json(c.body!.variables.a === NOW_ISO ? page(rows[d] ?? []) : page([]))
+    })
+  }
+  const queried = (calls: Call[]) => [...new Set(calls.filter((c) => c.body!.query.includes('httpLogs(')).map((c) => c.body!.variables.d))]
+  const total = (r: { logVolume: Array<{ hourly?: Array<{ count: number }> }> }) => r.logVolume[0].hourly!.reduce((n, h) => n + h.count, 0)
+
+  it('真實清單：SKIPPED 的 deployment 回空頁時，仍查到尾號 003 並計入它的紀錄', async () => {
+    const { impl, calls } = byDeployment({
+      [ids(0)]: [{ timestamp: IN(10) }],
+      [ids(1)]: [{ timestamp: IN(5) }],
+      [ids(2)]: [], // SKIPPED：從未接過流量
+      [ids(3)]: [{ timestamp: IN(1) }, { timestamp: IN(2) }, { timestamp: PRE }],
+    })
+    const r = await collectHostedLogs([RAIL], ENV, undefined, NOW2, impl)
+    expect(queried(calls)).toContain(ids(3))
+    expect(r.logVolume[0].error).toBeUndefined()
+    expect(total(r)).toBe(1 + 1 + 2) // 003 的兩筆視窗內紀錄有計入，早於起點的不計
+  })
+
+  it('某 deployment 讀到早於視窗起點的列後，更舊的 deployment 不再查詢', async () => {
+    const { impl, calls } = byDeployment({
+      [ids(0)]: [{ timestamp: IN(10) }],
+      [ids(1)]: [{ timestamp: IN(5) }, { timestamp: PRE }],
+    })
+    const r = await collectHostedLogs([RAIL], ENV, undefined, NOW2, impl)
+    expect(queried(calls)).toEqual([ids(0), ids(1)])
+    expect(total(r)).toBe(2)
+  })
+
+  it('清單查完仍沒有任何 deployment 讀到早於視窗起點的列 → error，不回部分筆數', async () => {
+    const { impl, calls } = byDeployment({ [ids(0)]: [{ timestamp: IN(10) }], [ids(3)]: [{ timestamp: IN(1) }] })
+    const r = await collectHostedLogs([RAIL], ENV, undefined, NOW2, impl)
+    expect(queried(calls)).toEqual([ids(0), ids(1), ids(2), ids(3), ids(4)])
+    expect(r.logVolume[0]).toEqual({ source: 'api-http', error: true })
+    expect(r.logVolume[0]).not.toHaveProperty('hourly')
+    expect(r.facts.rejected).toBeUndefined()
+  })
+
+  it('deployment 清單為空 → error', async () => {
+    const { impl } = byDeployment({}, depsOf())
+    const r = await collectHostedLogs([RAIL], ENV, undefined, NOW2, impl)
+    expect(r.logVolume[0]).toEqual({ source: 'api-http', error: true })
+    expect(r.facts.rejected).toBeUndefined()
+  })
+
+  it('視窗內總筆數為 0（只讀到早於起點的列）→ error', async () => {
+    const { impl } = byDeployment({ [ids(0)]: [{ timestamp: PRE }] })
+    const r = await collectHostedLogs([RAIL], ENV, undefined, NOW2, impl)
+    expect(r.logVolume[0]).toEqual({ source: 'api-http', error: true })
+    expect(r.logVolume[0]).not.toHaveProperty('hourly')
+    expect(r.facts.rejected).toBeUndefined()
+  })
+
+  it('時間晚於 now 的紀錄不計入，也不產生未來的小時桶', async () => {
+    const { impl } = byDeployment({
+      [ids(0)]: [{ timestamp: '2026-12-08T23:30:00.000000001Z' }, { timestamp: IN(10) }, { timestamp: PRE }],
+    })
+    const r = await collectHostedLogs([RAIL], ENV, undefined, NOW2, impl)
+    expect(total(r)).toBe(1)
+    expect(r.logVolume[0].hourly!.map((h) => h.hour)).toEqual(['2026-12-08T10:00:00.000Z'])
+  })
+})
+
 describe('collectHostedLogs 乾跑', () => {
   it('讀 fixture 目錄，與線上成功相同形狀，且不呼叫 fetch', async () => {
     const impl = vi.fn() as unknown as typeof fetch
     const r = await collectHostedLogs(SOURCES, {}, DRY_DIR, NOW, impl)
     expect(impl).not.toHaveBeenCalled()
     expect(r.logVolume.map((v) => v.source)).toEqual(['api-http', 'auth'])
-    // 兩頁各 151 列，錨點重複減 1；皆在視窗內
+    // 兩頁各 151 列，錨點重複減 1；皆在視窗內（第三頁一筆早於視窗起點，不計入）
     expect(r.logVolume[0].hourly!.reduce((n, h) => n + h.count, 0)).toBe(301)
     expect(r.logVolume[1].hourly).toHaveLength(24)
     expect(r.facts.rejected).toBeDefined()

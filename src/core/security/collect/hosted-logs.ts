@@ -138,21 +138,6 @@ export function parseRailwayDeployments(raw: unknown): Array<{ id: string; creat
   })
 }
 
-/** 視窗內要查的 deployment id：由新到舊取到第一個 createdAt <= windowStartIso 的為止（含該筆）。
- *  清單用完仍沒有任何一筆 createdAt <= windowStartIso 時回 null（無法確定涵蓋整個視窗）。 */
-export function deploymentsInWindow(deps: Array<{ id: string; createdAt: string }>, windowStartIso: string): string[] | null {
-  const start = Date.parse(windowStartIso)
-  if (Number.isNaN(start)) return null
-  const ids: string[] = []
-  for (const d of deps) {
-    const created = Date.parse(d.createdAt)
-    if (Number.isNaN(created)) return null
-    ids.push(d.id)
-    if (created <= start) return ids
-  }
-  return null
-}
-
 // 與實測成功的 SQL 逐字相同（tests 以 fixture 釘住）
 const AUTH_FAILURE_FILTER =
   "source = 'auth_logs' and log_attributes['msg'] = 'request completed' and toInt32OrZero(log_attributes['status']) between 400 and 499 and (JSONExtractString(event_message, 'path') in ('/verify', '/otp', '/recover', '/signup') or (JSONExtractString(event_message, 'path') = '/token' and JSONExtractString(event_message, 'grant_type') != 'refresh_token'))"

@@ -3,7 +3,6 @@ import { describe, it, expect } from 'vitest'
 import {
   hourlyCounts,
   maskRoute,
-  deploymentsInWindow,
   parseRailwayDeployments,
   parseRailwayHttpPage,
   parseSupabaseFailed,
@@ -187,28 +186,6 @@ describe('parseRailwayDeployments', () => {
     expect(parseRailwayDeployments({ errors: [{}] })).toBeNull()
     expect(parseRailwayDeployments(null)).toBeNull()
     expect(parseRailwayDeployments({ data: { deployments: {} } })).toBeNull()
-  })
-})
-
-describe('deploymentsInWindow', () => {
-  const W = '2026-12-08T00:00:00.000Z'
-  const d = (id: string, createdAt: string) => ({ id, createdAt })
-  const base = [d('n1', '2026-12-08T05:00:00Z'), d('n2', '2026-12-08T02:00:00Z'), d('o1', '2026-12-07T20:00:00Z')]
-  it('取到第一個 createdAt <= 視窗起點為止（含該筆）', () => {
-    expect(deploymentsInWindow(base, W)).toEqual(['n1', 'n2', 'o1'])
-    expect(deploymentsInWindow([...base, d('o2', '2026-12-01T00:00:00Z')], W)).toEqual(['n1', 'n2', 'o1'])
-  })
-  it('恰等於視窗起點算涵蓋（以時間值比較，非字串）', () => {
-    expect(deploymentsInWindow([d('a', '2026-12-08T01:00:00Z'), d('b', '2026-12-08T00:00:00Z')], W)).toEqual(['a', 'b'])
-    expect(deploymentsInWindow([d('a', '2026-12-08T08:00:00+08:00')], W)).toEqual(['a'])
-  })
-  it('全部都在視窗內、或空陣列 → null', () => {
-    expect(deploymentsInWindow(base.slice(0, 2), W)).toBeNull()
-    expect(deploymentsInWindow([], W)).toBeNull()
-  })
-  it('無法解析的時間 → null', () => {
-    expect(deploymentsInWindow(base, 'nope')).toBeNull()
-    expect(deploymentsInWindow([d('x', 'bad')], W)).toBeNull()
   })
 })
 
