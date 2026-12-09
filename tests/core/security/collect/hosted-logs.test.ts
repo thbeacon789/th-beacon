@@ -1,17 +1,25 @@
+import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 import {
   hourlyCounts,
   maskRoute,
-  summarizeAuthAttempts,
+  deploymentsInWindow,
+  parseRailwayDeployments,
+  parseRailwayHttpPage,
+  parseSupabaseFailed,
+  parseSupabaseHourly,
+  parseSupabaseTopSources,
+  supabaseAuthQueries,
   summarizeRejected,
   SOURCE_MIN_COUNT,
   TOP_N,
 } from '@/core/security/collect/hosted-logs'
-import type { AuthRecord, HttpRecord } from '@/core/security/collect/hosted-logs'
+import type { HttpRecord } from '@/core/security/collect/hosted-logs'
+
+const load = (n: string) => JSON.parse(readFileSync(new URL(`./fixtures/${n}`, import.meta.url), 'utf8')) as any
 
 const AT = '2026-12-08T01:00:00Z'
 const http = (status: number, ip: string | null, path = '/x'): HttpRecord => ({ at: AT, status, ip, path })
-const auth = (ip: string | null, failed: boolean): AuthRecord => ({ at: AT, ip, failed })
 const many = <T>(n: number, make: (i: number) => T): T[] => Array.from({ length: n }, (_, i) => make(i))
 
 describe('maskRoute', () => {
@@ -111,22 +119,146 @@ describe('summarizeRejected', () => {
   })
 })
 
-describe('summarizeAuthAttempts', () => {
-  it('failed 只計 failed 為 true 的紀錄', () => {
-    const s = summarizeAuthAttempts([auth('1.1.1.1', true), auth('1.1.1.1', false), auth(null, true), auth('bad ip', true)])
-    expect(s.failed).toBe(3)
-    expect(s.topSources).toEqual([])
-  })
-  it('來源門檻與上限同 summarizeRejected', () => {
-    const s = summarizeAuthAttempts([
-      ...many(19, () => auth('203.0.113.1', true)),
-      ...many(20, () => auth('203.0.113.2', true)),
-      ...many(30, () => auth('203.0.113.3', false)),
-    ])
-    expect(s.failed).toBe(39)
-    expect(s.topSources).toEqual([{ ip: '203.0.113.2', count: 20 }])
+describe('parseRailwayHttpPage', () => {
+  const railway = load('railway-http.json')
+  const row = (o: Record<string, unknown> = {}) => ({ timestamp: '2026-12-09T06:00:00.123456789Z', requestId: 'r1', method: 'GET', path: '/a', host: 'h', httpStatus: 401, srcIp: '203.0.113.9', clientUa: 'UA', ...o })
+  const page = (rows: unknown[]) => ({ data: { httpLogs: rows } })
 
-    const wide = summarizeAuthAttempts(many(12, (i) => many(20, () => auth(`10.0.0.${i}`, true))).flat())
-    expect(wide.topSources).toHaveLength(10)
+  it('fixture 第一頁：筆數相符、第一筆逐欄對應，at 保留原始字串', () => {
+    const raw = railway.pages[0].data.httpLogs
+    const out = parseRailwayHttpPage(railway.pages[0])!
+    expect(out).toHaveLength(raw.length)
+    expect(out[0]).toEqual({ at: raw[0].timestamp, status: raw[0].httpStatus, ip: raw[0].srcIp, path: raw[0].path })
+    expect(out[0].at).toBe('2026-12-09T06:00:48.715529922Z')
+  })
+  it('過濾查詢頁的每筆 status 都在 401／403／429', () => {
+    const out = parseRailwayHttpPage(railway.pages[2])!
+    expect(out.length).toBeGreaterThan(0)
+    for (const r of out) expect([401, 403, 429]).toContain(r.status)
+  })
+  it('形狀不符或帶 errors 回 null', () => {
+    expect(parseRailwayHttpPage(null)).toBeNull()
+    expect(parseRailwayHttpPage('x')).toBeNull()
+    expect(parseRailwayHttpPage({ errors: [{ message: 'e' }] })).toBeNull()
+    expect(parseRailwayHttpPage({ data: {} })).toBeNull()
+    expect(parseRailwayHttpPage({ data: { httpLogs: {} } })).toBeNull()
+    expect(parseRailwayHttpPage({ data: { httpLogs: [] }, errors: [{}] })).toBeNull()
+  })
+  it('單筆缺欄位或型別不對略過，其餘照常', () => {
+    const out = parseRailwayHttpPage(page([
+      row(), null, 'x', row({ httpStatus: '401' }), row({ httpStatus: 401.5 }), row({ timestamp: '' }),
+      row({ timestamp: 5 }), row({ path: undefined }), row({ path: 3 }), row({ path: '/ok', httpStatus: 429 }),
+    ]))!
+    expect(out.map((r) => r.path)).toEqual(['/a', '/ok'])
+  })
+  it('srcIp 為空字串、缺席或非字串 → ip null（保留該列）', () => {
+    const out = parseRailwayHttpPage(page([row({ srcIp: '' }), row({ srcIp: undefined }), row({ srcIp: 7 })]))!
+    expect(out.map((r) => r.ip)).toEqual([null, null, null])
+  })
+  it('輸出只有 at／status／ip／path 四個 key', () => {
+    const out = parseRailwayHttpPage(page([row()]))!
+    expect(Object.keys(out[0]).sort()).toEqual(['at', 'ip', 'path', 'status'])
+    expect(JSON.stringify(out)).not.toMatch(/UA|r1|"h"/)
+  })
+})
+
+describe('parseRailwayDeployments', () => {
+  const fx = load('railway-deployments.json').response
+  const edge = (id: unknown, createdAt: unknown) => ({ node: { id, status: 'SUCCESS', createdAt } })
+  const wrap = (edges: unknown[]) => ({ data: { deployments: { edges } } })
+
+  it('fixture：筆數與第一筆', () => {
+    const out = parseRailwayDeployments(fx)!
+    expect(out).toHaveLength(fx.data.deployments.edges.length)
+    expect(out[0]).toEqual({ id: fx.data.deployments.edges[0].node.id, createdAt: fx.data.deployments.edges[0].node.createdAt })
+    expect(Object.keys(out[0]).sort()).toEqual(['createdAt', 'id'])
+  })
+  it('順序打亂後仍由新到舊（以時間值比較）', () => {
+    const out = parseRailwayDeployments(wrap([
+      edge('a', '2026-12-08T01:00:00.000Z'), edge('c', '2026-12-08T03:00:00Z'), edge('b', '2026-12-08T02:00:00.500Z'),
+    ]))!
+    expect(out.map((d) => d.id)).toEqual(['c', 'b', 'a'])
+  })
+  it('id 或 createdAt 不是非空字串的節點略過', () => {
+    const out = parseRailwayDeployments(wrap([edge('', 'x'), edge('a', ''), edge(1, 'x'), edge('b', 5), null, { node: null }, edge('ok', '2026-12-08T01:00:00Z')]))!
+    expect(out.map((d) => d.id)).toEqual(['ok'])
+  })
+  it('errors 或形狀不符回 null', () => {
+    expect(parseRailwayDeployments({ errors: [{}] })).toBeNull()
+    expect(parseRailwayDeployments(null)).toBeNull()
+    expect(parseRailwayDeployments({ data: { deployments: {} } })).toBeNull()
+  })
+})
+
+describe('deploymentsInWindow', () => {
+  const W = '2026-12-08T00:00:00.000Z'
+  const d = (id: string, createdAt: string) => ({ id, createdAt })
+  const base = [d('n1', '2026-12-08T05:00:00Z'), d('n2', '2026-12-08T02:00:00Z'), d('o1', '2026-12-07T20:00:00Z')]
+  it('取到第一個 createdAt <= 視窗起點為止（含該筆）', () => {
+    expect(deploymentsInWindow(base, W)).toEqual(['n1', 'n2', 'o1'])
+    expect(deploymentsInWindow([...base, d('o2', '2026-12-01T00:00:00Z')], W)).toEqual(['n1', 'n2', 'o1'])
+  })
+  it('恰等於視窗起點算涵蓋（以時間值比較，非字串）', () => {
+    expect(deploymentsInWindow([d('a', '2026-12-08T01:00:00Z'), d('b', '2026-12-08T00:00:00Z')], W)).toEqual(['a', 'b'])
+    expect(deploymentsInWindow([d('a', '2026-12-08T08:00:00+08:00')], W)).toEqual(['a'])
+  })
+  it('全部都在視窗內、或空陣列 → null', () => {
+    expect(deploymentsInWindow(base.slice(0, 2), W)).toBeNull()
+    expect(deploymentsInWindow([], W)).toBeNull()
+  })
+  it('無法解析的時間 → null', () => {
+    expect(deploymentsInWindow(base, 'nope')).toBeNull()
+    expect(deploymentsInWindow([d('x', 'bad')], W)).toBeNull()
+  })
+})
+
+describe('Supabase 解析', () => {
+  const fx = load('supabase-auth.json')
+  const err = load('supabase-auth-error.json').response
+
+  it('supabaseAuthQueries 與 fixture 的 queries 逐字相同', () => {
+    expect(supabaseAuthQueries()).toEqual(fx.queries)
+  })
+  it('parseSupabaseHourly：fixture 24 筆、第一筆補 UTC', () => {
+    const out = parseSupabaseHourly(fx.responses.hourly)!
+    expect(out).toHaveLength(24)
+    expect(out[0]).toEqual({ hour: `${fx.responses.hourly.result[0].hour}.000Z`, count: fx.responses.hourly.result[0].n })
+  })
+  it('parseSupabaseHourly：已帶 Z 或位移也能處理；壞值回 null', () => {
+    const mk = (hour: unknown, n: unknown = 1) => ({ result: [{ hour, n }] })
+    expect(parseSupabaseHourly(mk('2026-12-08T05:00:00Z'))![0].hour).toBe('2026-12-08T05:00:00.000Z')
+    expect(parseSupabaseHourly(mk('2026-12-08T13:00:00+08:00'))![0].hour).toBe('2026-12-08T05:00:00.000Z')
+    expect(parseSupabaseHourly(mk('nope'))).toBeNull()
+    expect(parseSupabaseHourly(mk(5))).toBeNull()
+    expect(parseSupabaseHourly(mk('2026-12-08T05:00:00', -1))).toBeNull()
+    expect(parseSupabaseHourly(mk('2026-12-08T05:00:00', 1.5))).toBeNull()
+    expect(parseSupabaseHourly({ error: 'x' })).toBeNull()
+    expect(parseSupabaseHourly({})).toBeNull()
+  })
+  it('parseSupabaseFailed', () => {
+    expect(parseSupabaseFailed(fx.responses.failed)).toBe(0)
+    expect(parseSupabaseFailed({ result: [{ failed: 7 }] })).toBe(7)
+    expect(parseSupabaseFailed({ result: [] })).toBeNull()
+    expect(parseSupabaseFailed({ error: 'x' })).toBeNull()
+    expect(parseSupabaseFailed({ result: [{ failed: -1 }] })).toBeNull()
+    expect(parseSupabaseFailed({ result: [{ failed: 1.5 }] })).toBeNull()
+  })
+  it('parseSupabaseTopSources', () => {
+    expect(parseSupabaseTopSources(fx.responses.topSources)).toEqual([])
+    const rows = [
+      { ip: '203.0.113.1', n: 19 },
+      { ip: 'not an ip!', n: 99 },
+      ...Array.from({ length: 12 }, (_, i) => ({ ip: `10.0.0.${i}`, n: 40 - i })),
+    ]
+    const out = parseSupabaseTopSources({ result: rows })!
+    expect(out).toHaveLength(10)
+    expect(out[0]).toEqual({ ip: '10.0.0.0', count: 40 })
+    expect(out.some((s) => s.ip === '203.0.113.1' || s.ip === 'not an ip!')).toBe(false)
+    expect(parseSupabaseTopSources({ error: 'x' })).toBeNull()
+  })
+  it('error fixture 餵給三個解析函式都回 null', () => {
+    expect(parseSupabaseHourly(err)).toBeNull()
+    expect(parseSupabaseFailed(err)).toBeNull()
+    expect(parseSupabaseTopSources(err)).toBeNull()
   })
 })
