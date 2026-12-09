@@ -271,43 +271,68 @@ git add src/core/security/collect/hosted-logs.ts src/core/security/collect/login
 git commit -m "feat(security): hosted log 的摘要與路徑去識別"
 ```
 
-### Task 4: 原始回應解析
+### Task 4: 原始回應解析與查詢定義
+
+（2026-12-09 依 Task 2 實測結果改寫。Supabase 支援在伺服端彙總，改為只取回彙總結果；Railway 維持逐筆拉回。）
 
 **Files:**
 - Modify: `src/core/security/collect/hosted-logs.ts`
 - Test: `tests/core/security/collect/hosted-logs.test.ts`
+- 既有 fixture（Task 2 產出，勿改）：`tests/core/security/collect/fixtures/railway-http.json`、`railway-deployments.json`、`supabase-auth.json`、`supabase-auth-error.json`
 
 **Interfaces:**
-- Consumes: Task 2 的兩個 fixture；Task 3 的 `HttpRecord`、`AuthRecord`。
+- Consumes: Task 3 的 `HttpRecord`、`AuthAttemptsSummary`、`SOURCE_MIN_COUNT`、`TOP_N`、`IP_RE`。
 - Produces:
 
 ```ts
-/** 輸入為單頁原始回應；形狀不符回 null（呼叫端視為來源讀不到） */
+/** Railway httpLogs 單頁回應 → 紀錄（at 保留原始 timestamp 字串）；形狀不符或帶 errors 回 null */
 export function parseRailwayHttpPage(raw: unknown): HttpRecord[] | null
-export function parseSupabaseAuthPage(raw: unknown): AuthRecord[] | null
+/** Railway deployments 回應 → 依 createdAt 由新到舊；形狀不符或帶 errors 回 null */
+export function parseRailwayDeployments(raw: unknown): Array<{ id: string; createdAt: string }> | null
+/** 視窗內要查的 deployment id：由新到舊取到第一個 createdAt <= windowStartIso 的為止（含該筆）。
+ *  清單用完仍沒有任何一筆 createdAt <= windowStartIso 時回 null（無法確定涵蓋整個視窗）。 */
+export function deploymentsInWindow(deps: Array<{ id: string; createdAt: string }>, windowStartIso: string): string[] | null
+/** 三條固定的彙總 SQL；門檻與上限取自 SOURCE_MIN_COUNT、TOP_N */
+export function supabaseAuthQueries(): { hourly: string; failed: string; topSources: string }
+export function parseSupabaseHourly(raw: unknown): HourCount[] | null
+export function parseSupabaseFailed(raw: unknown): number | null
+export function parseSupabaseTopSources(raw: unknown): Array<{ ip: string; count: number }> | null
 ```
+
+- 移除 Task 3 的 `AuthRecord` 與 `summarizeAuthAttempts`（彙總改在 Supabase 端做，已無使用者）及其測試；`AuthAttemptsSummary` 保留。
+
+實測到的回應形狀（以 fixture 為準）：
+
+- Railway httpLogs：`{ data: { httpLogs: [{ timestamp, requestId, method, path, host, httpStatus, srcIp, clientUa, totalDuration }] } }`，時間升冪，`timestamp` 為奈秒精度 ISO 字串，`httpStatus` 為數字。失敗時為 `{ errors: [...] }`（HTTP 仍 200）。
+- Railway deployments：`{ data: { deployments: { edges: [{ node: { id, status, createdAt } }] } } }`。
+- Supabase：成功為 `{ result: [...] }`，失敗為 `{ error: "..." }`（HTTP 仍 200）。`hourly` 的列為 `{ hour: "2026-12-08T05:00:00", n }`（**沒有時區，是 UTC**）；`failed` 為 `[{ failed }]`；`topSources` 的列為 `{ ip, n }`。
+
+`supabaseAuthQueries()` 回傳的 SQL 必須與 `supabase-auth.json` 的 `queries` 欄位逐字相同（那是實測成功的版本）。
 
 - [ ] **Step 1: 寫失敗的測試**
 
-對每個解析函式：
-- 以 fixture 的每一頁為輸入，斷言回傳筆數等於該頁的紀錄數，並對第一筆逐欄斷言（值取自 fixture）。
-- `null`、字串、缺少資料陣列的物件 → 回 `null`。
-- 資料陣列中單筆缺欄位或型別不對 → 該筆略過，其餘照常回傳。
-- `parseSupabaseAuthPage`：fixture 中的登入失敗事件 `failed` 為 `true`、成功登入為 `false`、與登入無關的 auth 事件不產生紀錄。
-- 兩者的輸出序列化後不含 `@`（沒有 email 流入紀錄）。
+- `parseRailwayHttpPage`：fixture 的 `pages[0]` → 筆數等於該頁列數，第一筆逐欄斷言（值取自 fixture），`at` 等於原始 `timestamp` 字串；`pages[2]`（過濾查詢）的每筆 `status` 都在 401／403／429。
+- `parseRailwayHttpPage`：`null`、字串、`{ errors: [...] }`、缺 `data.httpLogs` → `null`；陣列中單筆缺欄位或型別不對 → 略過該筆，其餘照常；`srcIp` 為空字串或缺席 → `ip: null`；輸出的紀錄只有 `at`、`status`、`ip`、`path` 四個 key（UA、requestId、host 不流入）。
+- `parseRailwayDeployments`：fixture → 筆數與第一筆的 `id`、`createdAt`；輸入順序打亂後輸出仍由新到舊；`{ errors }` → `null`。
+- `deploymentsInWindow`：三個 deployment（建立於視窗內、視窗內、視窗前）→ 回前三個的 id；再多一個更早的 → 仍只回前三個；全部都建立於視窗內 → `null`；空陣列 → `null`。
+- `supabaseAuthQueries()` 與 fixture 的 `queries` 深度相等。
+- `parseSupabaseHourly`：fixture → 24 筆，第一筆為 `{ hour: '<fixture 的 hour>.000Z', count: <n> }`（補上 UTC 時區後的 `toISOString()` 格式）；`{ error }` → `null`；缺 `result` → `null`；`n` 為負數或非整數的列 → 整個回 `null`。
+- `parseSupabaseFailed`：fixture → `0`；`{ result: [{ failed: 7 }] }` → `7`；`{ result: [] }`、`{ error }`、負數 → `null`。
+- `parseSupabaseTopSources`：fixture → `[]`；合成輸入：次數低於 20 的列被丟棄、超過 10 筆只留前 10、`ip` 不符 `IP_RE` 的列被丟棄、`{ error }` → `null`。
+- error fixture（`supabase-auth-error.json` 的 `response`）餵給三個 Supabase 解析函式都回 `null`。
 
 - [ ] **Step 2: 確認測試失敗**
 
 Run: `pnpm vitest run tests/core/security/collect/hosted-logs.test.ts`
 Expected: FAIL。
 
-- [ ] **Step 3: 實作兩個解析函式**
+- [ ] **Step 3: 實作**
 
-欄位對應依 Task 2 寫回 spec 的實測結果。輸入是不可信資料，只取白名單欄位，不把原始物件展開進紀錄。
+輸入是不可信資料：只取白名單欄位，不把原始物件展開進輸出。
 
 - [ ] **Step 4: 確認測試通過**
 
-Run: `pnpm vitest run tests/core/security/collect/hosted-logs.test.ts && pnpm typecheck`
+Run: `pnpm vitest run tests/core/security && pnpm typecheck`
 Expected: PASS。
 
 - [ ] **Step 5: Commit**
@@ -319,30 +344,25 @@ git commit -m "feat(security): 解析 Railway 與 Supabase 的 log 回應"
 
 ### Task 5: 收集器（I/O 與乾跑）
 
+（2026-12-09 依 Task 2 實測結果改寫。`HostedLogSource` 型別與權杖欄位已由 Task 6 加入，本 task 只 import。）
+
 **Files:**
 - Create: `scripts/security/lib/hosted-logs.ts`
-- Modify: `src/core/security/collect/assemble.ts`（只加型別）
 - Test: `tests/scripts/security-hosted-logs.test.ts`
-- Create: `tests/scripts/fixtures/security/hosted-logs/`（複製 `hosted/` 的三個檔，再加 `logs-api-http.json`、`logs-auth.json`）
+- Create: `tests/scripts/fixtures/security/hosted-logs/`（複製 `hosted/` 的三個檔，再加 `logs-api-http.json`、`logs-auth.json`，內容由 `tests/core/security/collect/fixtures/` 的四個 fixture 組成）
 
 **Interfaces:**
-- Consumes: Task 3、4 的全部匯出。
+- Consumes: Task 3、4 的匯出；`HostedLogSource`（`src/core/security/collect/assemble.ts`）。
 - Produces:
 
 ```ts
-// assemble.ts
-export type HostedLogSource =
-  | { name: string; type: 'railway-http'; projectId: string; environmentId: string; serviceId: string }
-  | { name: string; type: 'supabase-auth'; projectRef: string }
-// TargetConfig.logSources 的元素型別改為「既有 vm 型別 | HostedLogSource」
-// TargetConfig 新增 railwayTokenEnv?: string、supabaseTokenEnv?: string
-
-// scripts/security/lib/hosted-logs.ts
 export interface HostedLogs {
-  logVolume: LogSourceVolume[]                       // 每個設定的來源恰好一筆
+  logVolume: LogSourceVolume[]                       // 每個傳入的來源恰好一筆，順序同傳入
   facts: { authAttempts?: AuthAttemptsSummary; rejected?: RejectedSummary }
 }
 export const MAX_PAGES = 200
+export const RAILWAY_PAGE_SIZE = 5000
+export const RAILWAY_DEPLOYMENTS_FIRST = 20
 export async function collectHostedLogs(
   sources: HostedLogSource[],
   env: { RAILWAY_LOG_TOKEN?: string; SUPABASE_LOG_TOKEN?: string },
@@ -352,19 +372,68 @@ export async function collectHostedLogs(
 ): Promise<HostedLogs>
 ```
 
-乾跑：`dryDir` 有值時不發任何請求，改讀 `logs-<來源 name>.json`（格式同 Task 2 的 fixture：原始回應頁的陣列）；檔案不存在視為來源讀不到。
+查詢視窗：`[now - 24h, now]`。
 
-- [ ] **Step 1: 寫失敗的測試**（以注入的 `fetchImpl` 模擬回應，不打真實 API）
+**`railway-http` 來源**（實測結果）：
+
+- 端點 `POST https://backboard.railway.com/graphql/v2`，header `Project-Access-Token: <權杖>`（不是 `Authorization`）、`Content-Type: application/json`。
+- 先查 deployment：
+
+```graphql
+query($i: DeploymentListInput!) { deployments(input: $i, first: 20) { edges { node { id status createdAt } } } }
+```
+  變數 `{ i: { projectId, environmentId, serviceId } }`。以 `deploymentsInWindow` 決定要查哪些；回 `null` → 來源讀不到。
+- 對每個 deployment 分頁往回拉：
+
+```graphql
+query($d: String!, $a: String, $b: Int) { httpLogs(deploymentId: $d, anchorDate: $a, beforeLimit: $b) { timestamp httpStatus srcIp path } }
+```
+  第一頁 `a` 為 `now` 的 ISO 字串，`b` 為 5000。回傳時間升冪、最多 `b + 1` 筆。下一頁的 `a` 用本頁最舊一筆的**原始** `timestamp` 字串（奈秒精度不可經 `Date` 轉換）。下一頁的最後一筆與錨點是同一筆，要丟掉那一筆避免重複計數。
+- 一個 deployment 的結束條件：本頁去掉錨點重複後沒有任何列，或本頁最舊一筆早於視窗起點。早於視窗起點的列不計入。
+- 所有 deployment 的總頁數超過 `MAX_PAGES` → 來源讀不到。
+- 產出：`logVolume` 用 `hourlyCounts`；`facts.rejected` 用 `summarizeRejected`。只請求需要的四個欄位（不取 UA、requestId、host）。
+
+**`supabase-auth` 來源**（實測結果）：
+
+- 端點 `GET https://api.supabase.com/v1/projects/{projectRef}/analytics/endpoints/logs`，query 參數 `sql`、`iso_timestamp_start`、`iso_timestamp_end`，header `Authorization: Bearer <權杖>`。
+- 時間參數格式必須是 `YYYY-MM-DDTHH:MM:SSZ`（帶毫秒或 `+00:00` 會被 400 拒絕）。
+- 依序送 `supabaseAuthQueries()` 的三條 SQL，各自用對應的解析函式；任何一條回 `null` → 來源讀不到。
+- 產出：`logVolume` 用 `hourly`；`facts.authAttempts = { failed, topSources }`。
+- 額度每分鐘 10 次；本來源每次掃描只用 3 次，不需要節流。
+
+**共通**：
+
+- 逾時 `AbortSignal.timeout(30_000)`、`redirect: 'manual'`。
+- 網路錯誤、HTTP 429、HTTP 5xx：同一請求重試一次，仍失敗 → 來源讀不到。其他非 200、或回應解析為 `null`：不重試。
+- 來源讀不到：`logVolume` 中該來源為 `{ source, error: true }`，對應的 `facts` 欄位不存在；不丟例外、不影響另一個來源。不可回部分筆數。
+- 權杖為空字串或未設定：該來源讀不到，且不發出請求。
+- 錯誤訊息與輸出只帶 `e.name` 或 HTTP 狀態碼，不帶權杖、回應 body、IP、路徑。每個來源只印一行摘要，例如 `log 來源 api-http：12345 筆`、`log 來源 auth：讀不到（HTTP 401）`。
+
+**乾跑**（`dryDir` 有值時不發任何請求，讀 `logs-<來源 name>.json`；檔案不存在或 JSON 壞掉 → 來源讀不到）：
+
+```jsonc
+// railway-http
+{ "now": "<ISO，取代傳入的 now>", "deployments": <deployments 原始回應>, "pages": { "<deploymentId>": [<httpLogs 原始回應頁>, ...] } }
+// supabase-auth
+{ "hourly": <原始回應>, "failed": <原始回應>, "topSources": <原始回應> }
+```
+  railway 乾跑時，某 deployment 的頁依序取用，取完視為沒有更多資料。
+
+- [ ] **Step 1: 寫失敗的測試**（以注入的 `fetchImpl` 模擬回應並記錄請求，不打真實 API）
 
 - 兩個來源都成功 → `logVolume` 各一筆且有 `hourly`；`facts.rejected` 與 `facts.authAttempts` 都存在。
-- 查詢視窗為 `now` 往前 24 小時（斷言送出的請求參數）。
-- 第二頁回 500，重試一次仍失敗 → 該來源為 `{ source, error: true }`，沒有 `hourly`，且對應的 `facts` 欄位不存在；另一個來源不受影響。
+- Railway 請求帶 `Project-Access-Token` header 且沒有 `Authorization`；Supabase 請求帶 `Authorization: Bearer`，且 `iso_timestamp_start`／`iso_timestamp_end` 符合 `/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/`、相差 24 小時。
+- Railway 分頁：模擬兩頁（第二頁最後一筆是第一頁最舊一筆）→ 總筆數為兩頁列數相加減 1；第二次請求的 `a` 變數等於第一頁最舊一筆的原始 timestamp 字串。
+- Railway：早於視窗起點的列不計入 `hourly`。
+- Railway：兩個 deployment 都在視窗內 → 兩個都被查詢，筆數相加。
+- Railway：第二頁回 500，重試一次仍 500 → 該來源 `{ source, error: true }`、沒有 `hourly`、`facts.rejected` 不存在；Supabase 來源不受影響。
 - 第一次回 429、重試成功 → 該來源正常。
-- 分頁超過 `MAX_PAGES` → 該來源為 `error: true`。
-- 解析函式回 `null` → 該來源為 `error: true`。
-- 權杖為空字串或未設定 → 該來源為 `error: true`，且沒有發出請求。
-- 任何失敗情境下，丟出或回傳的內容與 `console` 輸出都不含權杖字串。
-- 乾跑：讀 fixture 目錄得到與「兩個來源都成功」相同形狀的結果；缺檔的來源為 `error: true`。
+- 永遠回滿頁（模擬無窮分頁）→ 請求數不超過 `MAX_PAGES` 加上 deployment 查詢，該來源為 `error: true`。
+- Railway 回 `{ errors: [...] }` → 該來源 `error: true`，沒有重試。
+- Supabase 第二條查詢回 `{ error: "..." }` → 該來源 `error: true`，`facts.authAttempts` 不存在。
+- 權杖為空字串或未設定 → 該來源 `error: true`，且沒有對該平台發出請求。
+- 任何失敗情境下，丟出或回傳的內容與 `console` 輸出都不含權杖字串、不含 fixture 內的 IP。
+- 乾跑：讀 fixture 目錄得到與「兩個來源都成功」相同形狀的結果，且沒有呼叫 `fetchImpl`；缺檔的來源為 `error: true`。
 
 - [ ] **Step 2: 確認測試失敗**
 
@@ -373,17 +442,17 @@ Expected: FAIL。
 
 - [ ] **Step 3: 實作**
 
-慣例比照 `scripts/security/lib/beacon.ts` 與 `external.ts`：全域 `fetch`、`signal: AbortSignal.timeout(30_000)`、`redirect: 'manual'`、錯誤只帶 `e.name` 或 HTTP 狀態碼。每頁拉回來立刻解析成紀錄，不保留原始回應。只印一行摘要，例如 `log 來源 api-http：12345 筆`。
+慣例比照 `scripts/security/lib/beacon.ts` 與 `external.ts`。每頁拉回來立刻解析成紀錄，不保留原始回應。
 
 - [ ] **Step 4: 確認測試通過**
 
-Run: `pnpm vitest run tests/scripts/security-hosted-logs.test.ts && pnpm typecheck`
-Expected: PASS。`tests/scripts/security-gcp.test.ts` 也要仍然通過（`logSources` 型別放寬後 `buildRemoteCommand` 對未知 type 仍丟錯）。
+Run: `pnpm vitest run tests/scripts/security-hosted-logs.test.ts tests/core/security && pnpm typecheck`
+Expected: PASS。
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add scripts/security/lib/hosted-logs.ts src/core/security/collect/assemble.ts tests/scripts/security-hosted-logs.test.ts tests/scripts/fixtures/security/hosted-logs
+git add scripts/security/lib/hosted-logs.ts tests/scripts/security-hosted-logs.test.ts tests/scripts/fixtures/security/hosted-logs
 git commit -m "feat(security): hosted log 收集器"
 ```
 

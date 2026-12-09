@@ -1,0 +1,7 @@
+{
+ "note": "Supabase logs 端點的錯誤回應樣本：HTTP 狀態碼仍為 200，錯誤放在 error 欄位。",
+ "status": 200,
+ "response": {
+  "error": "Field \"nope\" does not exist."
+ }
+}

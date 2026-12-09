@@ -185,6 +185,25 @@ rejected: {
 - `docs/api.md` 的資安掃描章節與 `security/targets.example.json` 補上 hosted `logSources`。
 - `skills/onboarding-th-beacon/SKILL.md` 補上「hosted 服務接入資安掃描」的步驟。
 
+## 實測結果與後續定案（2026-12-09）
+
+**Railway**
+
+- 權杖：project token（新格式 `rlwy…`），header `Project-Access-Token`，額度每小時 1,000 次。
+- `deployments(input: { projectId, environmentId, serviceId }, first: N)` 可用。HTTP log 以 deployment 為單位，24 小時視窗可能跨多個 deployment。
+- `httpLogs(deploymentId, anchorDate, beforeLimit, …, filter)`；沒有 `startDate`／`endDate`。以 `anchorDate` 加 `beforeLimit` 往回分頁，回 `beforeLimit + 1` 筆、時間升冪。一天約 1.5 萬筆，3 到 4 次呼叫。
+- `path` 欄位實測不含 query string；`srcIp` 沒有空值。
+- **權限範圍**：同一把權杖讀得到專案內所有服務的環境變數（未封存者回傳值，封存者回 null），API 上也有改變數、重新部署的操作（未執行）。Railway 沒有唯讀權杖。
+- **使用者定案：接受此風險，權杖放進 th-beacon 的 secrets**；同時把祕密類變數在 Railway 設為 sealed。Sealed 只擋直接讀取，擋不住有部署權限者讓程式自行吐出值。
+
+**Supabase**
+
+- 權杖：限縮型（`sbp_fc…`，限單一專案、Logs：Read only），符合第 2 點定案，`supabase-auth` 來源照做。額度每分鐘 10 次。
+- 端點支援 ClickHouse SQL 彙總（`GROUP BY`、`HAVING`、`JSONExtractString` 等）。單一資料表 `logs`，以 `source = 'auth_logs'` 篩選；真實路徑與 `grant_type` 在 `event_message` 的 JSON 內。
+- **設計變更：改在 Supabase 端彙總**，只取回每小時筆數、登入失敗總數、達門檻的來源 IP 三個結果，個別紀錄不離開 Supabase。
+- 「登入失敗」的定義：auth 請求完成且狀態碼 400–499，路徑為 `/verify`、`/otp`、`/recover`、`/signup`，或 `/token` 且 `grant_type` 不是 `refresh_token`（排除 session 過期的常態雜訊）。
+- 時間參數須為 `YYYY-MM-DDTHH:MM:SSZ`；錯誤以 HTTP 200 加 `error` 欄位回傳。
+
 ## 使用者已定案（2026-12-08）
 
 1. **來源 IP 的處理**。Trustnel 的來源 IP 多半是一般家長的個人 IP。定案：`topSources` 只列出次數達門檻（ 24 小時內 ≥20 次）的來源，打錯幾次密碼的一般使用者不會被送出平台；達門檻的來源保留完整 IP（遮罩後無法拿去封鎖）。
