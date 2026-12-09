@@ -21,6 +21,12 @@
     "secretEnv": "BEACON_SECRET_TRUSTNEL_WEB",
     "kind": "hosted",
     "domains": ["trustnel.com", "www.trustnel.com", "admin.trustnel.com", "api.trustnel.com"],
-    "repo": "trustnel/trustnel"
+    "repo": "trustnel/trustnel",
+    "logSources": [
+      { "name": "api-http", "type": "railway-http", "projectId": "573d8dce-97c2-4ee3-af3c-27ea6b2cfab4", "environmentId": "11e9d80f-457d-4fa6-9fcc-347ab7511e49", "serviceId": "5abcb320-954e-453d-97af-759cb23e7805" },
+      { "name": "auth", "type": "supabase-auth", "projectRef": "nwylpnazyuaeksoxppvh" }
+    ],
+    "railwayTokenEnv": "RAILWAY_LOG_TOKEN_TRUSTNEL_WEB",
+    "supabaseTokenEnv": "SUPABASE_LOG_TOKEN_TRUSTNEL_WEB"
   }
 ]

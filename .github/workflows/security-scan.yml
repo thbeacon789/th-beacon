@@ -30,7 +30,9 @@ jobs:
           persist-credentials: false
       - id: read
         run: |
-          matrix="$(jq -c '[.[] | {service, kind, secretEnv, repo}]' security/targets.json)"
+          # 權杖欄位未設定時以 UNSET_LOG_TOKEN 當預設名稱：secrets[...] 對不存在的名稱求值為空字串，
+          # 收集器即視為「該來源未設定」。不得建立名為 UNSET_LOG_TOKEN 的 secret。
+          matrix="$(jq -c '[.[] | {service, kind, secretEnv, repo, railwayTokenEnv: (.railwayTokenEnv // "UNSET_LOG_TOKEN"), supabaseTokenEnv: (.supabaseTokenEnv // "UNSET_LOG_TOKEN")}]' security/targets.json)"
           count="$(printf '%s' "$matrix" | jq 'length')"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "count=$count" >> "$GITHUB_OUTPUT"
@@ -113,6 +115,9 @@ jobs:
           # CLI 的 BEACON_URL 是 base URL（不含路徑）
           BEACON_URL: ${{ vars.BEACON_URL }}
           BEACON_SECRET: ${{ secrets[matrix.target.secretEnv] }}
+          # hosted 目標的 log 來源權杖（Railway project token、Supabase scoped access token）；未設定時為空字串
+          RAILWAY_LOG_TOKEN: ${{ secrets[matrix.target.railwayTokenEnv] }}
+          SUPABASE_LOG_TOKEN: ${{ secrets[matrix.target.supabaseTokenEnv] }}
           GCP_PROJECT: ${{ vars.GCP_PROJECT }}
           GCP_ZONE: ${{ vars.GCP_ZONE }}
           GCP_INSTANCE: ${{ vars.GCP_INSTANCE }}

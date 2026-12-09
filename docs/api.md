@@ -511,7 +511,7 @@ th-beacon 自己的每日資安掃描（`.github/workflows/security-scan.yml`）
       "legacyTls": false                  // true | false | null（無法判斷）
     }
   ],
-  "logVolume": [                          // 選填（hosted 省略）
+  "logVolume": [                          // 選填（hosted 僅在目標設定 logSources 時帶；未設定則省略）
     { "source": "nginx-access", "hourly": [ { "hour": "2026-11-17T22:00:00Z", "count": 1820 } ] },
     { "source": "app", "error": true }    // 來源讀不到：帶 error:true 且不帶 hourly
   ],
@@ -536,7 +536,7 @@ th-beacon 自己的每日資安掃描（`.github/workflows/security-scan.yml`）
 | `findings` | 最多 30 筆 |
 | `findings[].title` | 1–120 字 |
 | `findings[].recommendation` | 最長 300 字，可為空字串 |
-| `findings[].key` | 選填。發現的穩定識別，完整指紋為 `<check>:<key>`（key 不含 check 前綴），用於跨次掃描追蹤同一個發現。規格：`ports` 為 `tcp/<1-65535>` 或 `udp/<1-65535>`；`updates` 為 `security`／`eol`／`reboot`／`auto-disabled`；`logins` 為 `password-auth`／`root-login`／`failed-spike` 或 `unexpected-success:<IPv4/IPv6>`。缺少或不合規格**不會被拒收**，改退回類別級指紋 `_fallback`（該筆標記為 key 退回） |
+| `findings[].key` | 選填。發現的穩定識別，完整指紋為 `<check>:<key>`（key 不含 check 前綴），用於跨次掃描追蹤同一個發現。規格：`ports` 為 `tcp/<1-65535>` 或 `udp/<1-65535>`；`updates` 為 `security`／`eol`／`reboot`／`auto-disabled`；`logins` 為 `password-auth`／`root-login`／`failed-spike`／`rejected-spike` 或 `unexpected-success:<IPv4/IPv6>`。缺少或不合規格**不會被拒收**，改退回類別級指紋 `_fallback`（該筆標記為 key 退回） |
 | `findings[].key`（`deps`） | `deps` 發現的 key 為 `image:<repository>`（`<repository>` 為映像檔名，不含 tag／digest），整體至多 310 字、字元為 `[A-Za-z0-9_./:-]` 且首字元為英數。不合規格同樣不拒收，退回 `_fallback`（標記為 key 退回） |
 | `deps`（vm 必填，hosted 不得帶） | 陣列，最多 50 個映像檔。`image`：非空字串、至多 300 字，字元限 `[A-Za-z0-9_./:-]` 且首字元為英數；`digest`：`sha256:` 加 64 位小寫十六進位，或 `null`；`containers`：字串陣列，最多 50 個，每個至多 300 字、字元限 `[A-Za-z0-9_.-]` 且首字元為英數；`error`：選填字串，至多 300 字，有 `error` 時不可同時帶 `counts`／`packages`；`counts`：`critical`／`high`／`moderate`／`low`／`unscored` 五個非負整數；`packages`：最多 20 筆，每筆 `name`／`version`／`ecosystem`（`version`、`ecosystem` 可為空字串，各至多 300 字）、`severity`（`critical`／`high`／`moderate`／`low`／`unscored`）、`ids`（字串陣列，最多 5 個，每個至多 300 字）、`fixed`（選填：升到此版本可修正所有已知有修正的漏洞，非空字串至多 300 字；`null` 表示沒有任何漏洞有修正版本；不帶表示未記錄）、`fixPartial`（選填布林：`true` 表示部分漏洞沒有修正版本）。hosted 快照帶 `deps` 或 `checks.deps` 回 422 |
 | `exposure[].probeErrors` | 選填，非負整數：該網域敏感路徑請求失敗（逾時、連線錯誤）的數量。缺少則視為未涵蓋，敏感路徑發現不會被自動判為已解決；非整數或負數回 422 |
@@ -549,6 +549,30 @@ th-beacon 自己的每日資安掃描（`.github/workflows/security-scan.yml`）
 | `certs[].notAfter`、`logVolume[].hourly[].hour` | 同上，須為帶時區的 ISO 8601；`"1"`、`"2026"` 這類寬鬆字串回 422 |
 | `certs[].trusted`、`certs[].error` | 選填。`trusted` 為布林；`error` 為字串，最長 120 字。`trusted: false` 時 `cert` 狀態至少 `bad`（「憑證不受信任」）；未帶則只看到期日 |
 | 整個 body | 原始內容超過 512 KB 回 413（驗簽後、解析前檢查） |
+
+### hosted 的 log 摘要（`logSources`）
+
+hosted 目標在 `security/targets.json` 設定 `logSources` 後，掃描器每日從平台拉近 24 小時的 log，在 runner 上就地摘要後丟棄，原始 log 不落地、不上傳、不印進 workflow log。
+
+- 快照會帶 `logVolume`（每個來源的每小時筆數），`logins` 不再固定為 `na`，改由掃描器判讀：可能的發現類型為 `failed-spike`、`rejected-spike`。
+- 讀不到來源時，該來源在 `logVolume` 為 `{ source, error: true }`，`logins` 為 `unknown`（不會顯示為正常）。
+- 未設定 `logSources` 的 hosted 目標行為不變：省略 `logVolume`，`logins` 為 `na`。
+
+`logSources` 支援兩種 type：
+
+| type | 欄位 | 權杖 |
+| --- | --- | --- |
+| `railway-http` | `name`、`projectId`、`environmentId`、`serviceId` | Railway 的 project token，由目標的 `railwayTokenEnv` 指定 GitHub secret 名稱 |
+| `supabase-auth` | `name`、`projectRef` | Supabase 的 scoped access token，由目標的 `supabaseTokenEnv` 指定 GitHub secret 名稱 |
+
+兩個權杖欄位未設定時，workflow 以不存在的預設名稱 `UNSET_LOG_TOKEN` 取值（得到空字串），掃描器視為該來源未設定；**不得建立名為 `UNSET_LOG_TOKEN` 的 secret**。
+
+權杖的風險與限制：
+
+- **Railway 沒有唯讀權杖。** project token 能讀到該專案所有未封存（sealed）的環境變數，也能執行變更操作。接入前應先把祕密變數封存，並確認可以接受這把權杖放在 th-beacon 的 GitHub secrets。
+- Supabase 權杖在建立時限定單一專案、只給 Logs 的讀取權限。不得使用帳號級（不限專案）的權杖。
+
+隱私：送出的摘要只有每小時筆數、被拒請求（401／403／429）的總數與分狀態數、去識別後的路徑前十名、24 小時內次數達 20 次以上的來源 IP（最多 10 筆）。不含 email、使用者識別、query string、路徑中的動態片段。
 
 ### 哪些狀態由 beacon 計算
 

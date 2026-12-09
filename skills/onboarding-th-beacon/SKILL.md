@@ -306,6 +306,32 @@ E2E 失敗且 AI 判讀認為是 app 程式碼問題時，CI 的 `ai-fix` job �
 3. 回 `201` 且帶 `issueId` 即送達（`triage: "deferred"` 代表判級與通知在回應後才跑，等幾秒）。請使用者到告警頻道依序確認：被 tag、按「確認」出現討論串紀錄、按「已解決」後按鈕消失。
 4. 要再送一次新告警，換一個 `message`（同 message 會聚合到同一筆 issue，冷卻期內不重發）。
 
+## hosted 服務接入資安掃描
+
+hosted 服務（Vercel、Railway 這類託管平台，沒有 VM 可連）由 th-beacon 自己的每日掃描 workflow 集中掃描，**目標 repo 不需要改程式**，只有 th-beacon 這邊的設定與登記。契約見 `api-reference.md` §9。
+
+### 階段 A：基本掃描（相依套件、憑證、暴露面、安全標頭）
+
+1. 在 dashboard `/services` 登記服務，取得金鑰。
+2. 在 th-beacon repo 新增 GitHub secret，名稱與目標的 `secretEnv` 一致（例如 `BEACON_SECRET_TRUSTNEL_WEB`），值為上一步的金鑰。
+3. 在 th-beacon 後台為該服務登記名為 `security-scan` 的心跳。workflow 收尾會回報這個心跳；未登記時端點回 404、不會讓 job 失敗，但也收不到「掃描沒跑」的告警。
+4. 在目標 repo 加一把唯讀 deploy key，私鑰放進 th-beacon repo 的 secret `SECURITY_TARGET_REPO_KEY`。
+5. 在 `security/targets.json` 加入目標（`kind` 為 `hosted`，`domains` 列出要檢查憑證與安全標頭的網域，`repo` 為 `owner/repo`），格式見 `security/targets.example.json`。
+6. 手動觸發一次 `security-scan` workflow，確認 dashboard 上該服務的相依套件、憑證、暴露面、安全標頭有結果。階段 A 時 `ports`、`logins`、`logVolume` 顯示不適用屬預期。
+
+### 階段 B：異常登入與 log 量（選用）
+
+在目標設定加上 `logSources`，並在 th-beacon repo 設定權杖 secret。欄位與兩種來源（`railway-http`、`supabase-auth`）見 `api-reference.md` §9「hosted 的 log 摘要」。
+
+1. 目標加入 `logSources`，並以 `railwayTokenEnv`、`supabaseTokenEnv` 指定兩個 secret 的名稱（只設定其中一個來源時，只需設定對應的欄位）。
+2. 權杖的取得與風險：
+   - Railway 用 project token。**Railway 沒有唯讀權杖**，這把權杖能讀到該專案所有未封存的環境變數，也能執行變更操作。接入前先把祕密變數封存，並讓使用者理解這個風險再決定是否接入。
+   - Supabase 用 scoped access token，建立時限定單一專案、只給 Logs 的讀取權限；不得用帳號級權杖。
+3. 由使用者自己設定 secret（不要把權杖貼進對話或寫進任何檔案）：`gh secret set <secret 名稱> --repo <th-beacon repo>`。不得建立名為 `UNSET_LOG_TOKEN` 的 secret（workflow 以它代表「未設定」）。
+4. 手動觸發 `security-scan`。log 量需累積幾次掃描才有基準，初期顯示「基準建立中」屬預期。
+
+送到 th-beacon 的摘要不含 email、使用者識別、query string、路徑中的動態片段，原始 log 不落地。
+
 ## 回應碼速查
 
 | 狀態 | 原因 |
