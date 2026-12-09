@@ -227,16 +227,89 @@ describe('collectHostedLogs 線上', () => {
   })
 
   it('同種來源有多個時各自收集，facts 以第一個成功者為準', async () => {
-    const { impl } = routed(happyRailway)
-    const r = await collectHostedLogs([RAIL, { ...RAIL, name: 'api-2' } as HostedLogSource], ENV, undefined, NOW, impl)
+    const second = { ...RAIL, name: 'api-2', serviceId: 's2' } as HostedLogSource
+    // 第一個來源回 401 列、第二個回 403 列（以 serviceId 區分）
+    const { impl: impl2 } = routed((c) => {
+      const v = c.body!.variables as { i?: { serviceId: string }; a?: string }
+      if (c.body!.query.includes('deployments(')) return json(depsOf([v.i!.serviceId, '2026-12-01T00:00:00Z']))
+      const st = c.body!.variables.d === 's' ? 401 : 403
+      return json(c.body!.variables.a === '2026-12-09T06:25:00.000Z' ? page([{ timestamp: '2026-12-09T05:00:00.000000001Z', httpStatus: st }]) : page([]))
+    })
+    const r = await collectHostedLogs([RAIL, second], ENV, undefined, NOW, impl2)
     expect(r.logVolume.map((v) => v.source)).toEqual(['api-http', 'api-2'])
-    expect(r.facts.rejected).toBeDefined()
+    expect(r.logVolume.every((v) => v.hourly)).toBe(true)
+    expect(r.facts.rejected!.byStatus).toEqual({ '401': 1, '403': 0, '429': 0 })
   })
 
-  it('非預期例外也不會 reject', async () => {
-    const impl = vi.fn(() => { throw new RangeError('x') }) as unknown as typeof fetch
+  it('解析層丟例外也不會 reject，其他來源不受影響', async () => {
+    const boom = { status: 200, body: null, json: async () => ({ get data(): never { throw new RangeError('x') } }) }
+    const { impl } = routed((c) => (c.body!.query.includes('deployments(') ? (boom as unknown as Response) : json({})))
     const r = await collectHostedLogs(SOURCES, ENV, undefined, NOW, impl)
-    expect(r.logVolume.every((v) => v.error)).toBe(true)
+    expect(r.logVolume[0]).toEqual({ source: 'api-http', error: true })
+    expect(r.logVolume[1].hourly).toBeDefined()
+    expect(r.facts.rejected).toBeUndefined()
+    expect(out.join('\n')).toContain('RangeError')
+  })
+
+  it('Supabase HTTP 401 不重試，該來源 error', async () => {
+    const { impl, calls } = routed(happyRailway, () => new Response('nope', { status: 401 }))
+    const r = await collectHostedLogs(SOURCES, ENV, undefined, NOW, impl)
+    expect(calls.filter((c) => c.url.includes('supabase.com'))).toHaveLength(1)
+    expect(r.logVolume[1]).toEqual({ source: 'auth', error: true })
+    expect(r.facts.authAttempts).toBeUndefined()
+    expect(r.logVolume[0].hourly).toBeDefined()
+  })
+})
+
+describe('Railway 分頁邊界', () => {
+  const A = '2026-12-09T03:00:00.000000001Z'
+  const B = '2026-12-09T04:00:00.000000001Z'
+  const C = '2026-12-09T05:00:00.000000001Z'
+  const early = '2026-12-09T02:00:00.000000001Z'
+  const run = (pages: Array<unknown>) => {
+    let n = 0
+    const m = routed((c) => (c.body!.query.includes('deployments(') ? json(depsOf(['d1', '2026-12-01T00:00:00Z'])) : json(pages[n++] ?? page([]))))
+    return collectHostedLogs([RAIL], ENV, undefined, NOW, m.impl).then((r) => ({ r, calls: m.calls }))
+  }
+  const total = (r: { logVolume: Array<{ hourly?: Array<{ count: number }> }> }) => r.logVolume[0].hourly!.reduce((n, h) => n + h.count, 0)
+  const logCalls = (calls: Call[]) => calls.filter((c) => c.body!.query.includes('httpLogs(')).length
+
+  it('第二頁只剩錨點本身 → 去重後為空，正常結束', async () => {
+    const { r, calls } = await run([page([{ timestamp: A }, { timestamp: B }]), page([{ timestamp: A }])])
+    expect(total(r)).toBe(2)
+    expect(logCalls(calls)).toBe(2)
+  })
+
+  it('第二頁去重後最舊一筆仍等於錨點（無法往前推進）→ error，不回部分筆數', async () => {
+    const { r, calls } = await run([
+      page([{ timestamp: A }, { timestamp: B }]),
+      page([{ timestamp: A }, { timestamp: A }]),
+      page([{ timestamp: early }]),
+    ])
+    expect(r.logVolume[0]).toEqual({ source: 'api-http', error: true })
+    expect(r.facts.rejected).toBeUndefined()
+    expect(logCalls(calls)).toBe(2)
+  })
+
+  it('at 無法解析的列不計入、也不當錨點', async () => {
+    const { r, calls } = await run([page([{ timestamp: 'garbage' }, { timestamp: B }, { timestamp: C }]), page([{ timestamp: B }])])
+    expect(total(r)).toBe(2)
+    const logs = calls.filter((c) => c.body!.query.includes('httpLogs('))
+    expect(logs[1].body!.variables.a).toBe(B)
+  })
+
+  it('整頁 at 都無法解析 → error，不回前面頁的部分筆數', async () => {
+    const { r } = await run([page([{ timestamp: A }, { timestamp: B }]), page([{ timestamp: 'x1' }, { timestamp: 'x2' }])])
+    expect(r.logVolume[0]).toEqual({ source: 'api-http', error: true })
+    expect(r.facts.rejected).toBeUndefined()
+  })
+
+  it('錨點 timestamp 在上一頁出現 k 筆，下一頁尾端的 k 筆都要丟掉', async () => {
+    const { r } = await run([
+      page([{ timestamp: A }, { timestamp: A }, { timestamp: B }, { timestamp: C }]),
+      page([{ timestamp: early }, { timestamp: '2026-12-09T02:30:00.000000001Z' }, { timestamp: A }, { timestamp: A }]),
+    ])
+    expect(total(r)).toBe(4 + 4 - 2)
   })
 })
 

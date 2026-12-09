@@ -134,29 +134,34 @@ async function collectRailway(
   let pages = 0
   for (const id of ids) {
     let anchor = io.now.toISOString()
-    let first = true
+    let anchorCount = 0 // 上一頁中 at 等於錨點的筆數：下一頁尾端會重複出現這麼多筆
     for (;;) {
       if (pages >= MAX_PAGES) throw new SourceError('分頁超過上限')
       pages += 1
       const rows = parseRailwayHttpPage(await io.page(id, anchor))
       if (rows === null) throw bad()
-      // 下一頁的最後一筆就是錨點本身，丟掉那一筆避免重複計數
-      if (!first && rows.length > 0 && rows[rows.length - 1].at === anchor) rows.pop()
+      // 丟掉與上一頁重複的錨點列（同一 timestamp 可能有多筆，最多丟 anchorCount 筆）
+      for (let k = 0; k < anchorCount && rows.length > 0 && rows[rows.length - 1].at === anchor; k++) rows.pop()
       if (rows.length === 0) break
       let oldest: HttpRecord | undefined
       let oldestMs = Infinity
       let reachedStart = false
+      const kept: HttpRecord[] = []
       for (const r of rows) {
         const t = Date.parse(r.at)
         if (Number.isNaN(t)) continue // 無法解析的時間不計入、不當錨點
         if (t < oldestMs) { oldestMs = t; oldest = r }
         if (t < startMs) reachedStart = true
-        else records.push(r)
+        else kept.push(r)
       }
-      if (reachedStart || oldest === undefined) break
-      if (oldest.at === anchor) break // 沒有往前推進，視為該 deployment 結束
+      // 有列卻完全無法解析：無法判斷是否讀完，不可回部分筆數
+      if (oldest === undefined) throw bad()
+      records.push(...kept)
+      if (reachedStart) break
+      // 去重後仍停在錨點：同一 timestamp 的列多到一頁放不完，無法往前推進
+      if (oldest.at === anchor) throw new SourceError('分頁無法推進')
       anchor = oldest.at
-      first = false
+      anchorCount = rows.filter((r) => r.at === anchor).length
     }
   }
   return { records }
