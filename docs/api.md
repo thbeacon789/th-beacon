@@ -555,7 +555,8 @@ th-beacon 自己的每日資安掃描（`.github/workflows/security-scan.yml`）
 hosted 目標在 `security/targets.json` 設定 `logSources` 後，掃描器每日從平台拉近 24 小時的 log，在 runner 上就地摘要後丟棄，原始 log 不落地、不上傳、不印進 workflow log。
 
 - 快照會帶 `logVolume`（每個來源的每小時筆數），`logins` 不再固定為 `na`，改由掃描器判讀：可能的發現類型為 `failed-spike`、`rejected-spike`。
-- 讀不到來源時，該來源在 `logVolume` 為 `{ source, error: true }`，`logins` 為 `unknown`（不會顯示為正常）。
+- 讀不到來源時，該來源在 `logVolume` 為 `{ source, error: true }`，`logins` 不會顯示為正常：全部已設定的來源都讀不到 → `unknown`（「來源讀不到」）；只有部分來源讀不到且判讀未見異常 → `unknown`（「部分來源讀不到」）；部分讀不到但已見異常（`warn`／`bad`）→ 照判讀結果。
+- 「讀不到」也包含只讀到一部分：Railway 來源若查完 deployment 清單仍涵蓋不到 24 小時視窗起點，或視窗內總筆數為 0，一律視為讀不到，不回部分筆數。
 - 未設定 `logSources` 的 hosted 目標行為不變：省略 `logVolume`，`logins` 為 `na`。
 
 `logSources` 支援兩種 type：
@@ -572,7 +573,7 @@ hosted 目標在 `security/targets.json` 設定 `logSources` 後，掃描器每�
 - **Railway 沒有唯讀權杖。** project token 能讀到該專案所有未封存（sealed）的環境變數，也能執行變更操作。接入前應先把祕密變數封存，並確認可以接受這把權杖放在 th-beacon 的 GitHub secrets。
 - Supabase 權杖在建立時限定單一專案、只給 Logs 的讀取權限。不得使用帳號級（不限專案）的權杖。
 
-隱私：送出的摘要只有每小時筆數、被拒請求（401／403／429）的總數與分狀態數、去識別後的路徑前十名、24 小時內次數達 20 次以上的來源 IP（最多 10 筆）。不含 email、使用者識別、query string、路徑中的動態片段。
+隱私：送出的摘要只有每小時筆數、被拒請求（401／403／429）的總數與分狀態數、去識別後的路徑前十名、24 小時內次數達 20 次以上的來源 IP（最多 10 筆）。不含 email、使用者識別、query string。路徑的去識別規則：丟掉 query string 與 fragment，最多保留 6 段；片段只有在「全小寫英文字母與連字號、長度 20 以內」時才原樣保留，其餘（含數字、大寫、超過 20 字、百分比編碼、非 ASCII）換成 `:x`，且第一個 `:x` 之後的片段一律為 `:x`。**殘留風險：全小寫字母（含連字號）的動態片段（例如 username、小寫 slug）會被原樣保留**，所以接入 `railway-http` 前要先檢查目標 API 的動態路由參數。
 
 ### 哪些狀態由 beacon 計算
 

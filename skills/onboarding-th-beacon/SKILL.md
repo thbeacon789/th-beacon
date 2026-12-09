@@ -324,13 +324,14 @@ hosted 服務（Vercel、Railway 這類託管平台，沒有 VM 可連）由 th-
 在目標設定加上 `logSources`，並在 th-beacon repo 設定權杖 secret。欄位與兩種來源（`railway-http`、`supabase-auth`）見 `api-reference.md` §9「hosted 的 log 摘要」。
 
 1. 目標加入 `logSources`，並以 `railwayTokenEnv`、`supabaseTokenEnv` 指定兩個 secret 的名稱（只設定其中一個來源時，只需設定對應的欄位）。
-2. 權杖的取得與風險：
+2. 接入 `railway-http` 前，檢查目標 API 的動態路由參數：若有可能是全小寫字母加連字號（長度 20 以內）的參數（使用者名稱、slug 等），這類片段不會被去識別、會原樣出現在送出的摘要裡，所以不要接這個來源，或先擴充 `maskRoute`（`src/core/security/collect/hosted-logs.ts`）。
+3. 權杖的取得與風險：
    - Railway 用 project token。**Railway 沒有唯讀權杖**，這把權杖能讀到該專案所有未封存的環境變數，也能執行變更操作。接入前先把祕密變數封存，並讓使用者理解這個風險再決定是否接入。
    - Supabase 用 scoped access token，建立時限定單一專案、只給 Logs 的讀取權限；不得用帳號級權杖。
-3. 由使用者自己設定 secret（不要把權杖貼進對話或寫進任何檔案）：`gh secret set <secret 名稱> --repo <th-beacon repo>`。不得建立名為 `UNSET_LOG_TOKEN` 的 secret（workflow 以它代表「未設定」）。
-4. 手動觸發 `security-scan`。log 量需累積幾次掃描才有基準，初期顯示「基準建立中」屬預期。
+4. 由使用者自己設定 secret（不要把權杖貼進對話或寫進任何檔案）：`gh secret set <secret 名稱> --repo <th-beacon repo>`。不得建立名為 `UNSET_LOG_TOKEN` 的 secret（workflow 以它代表「未設定」）。
+5. 手動觸發 `security-scan`。log 量需累積幾次掃描才有基準，初期顯示「基準建立中」屬預期。
 
-送到 th-beacon 的摘要不含 email、使用者識別、query string、路徑中的動態片段，原始 log 不落地。
+送到 th-beacon 的摘要不含 email、使用者識別、query string，原始 log 不落地。路徑只有「全小寫英文字母與連字號、長度 20 以內」的片段會原樣保留，其餘換成 `:x`；全小寫字母的動態片段（username、小寫 slug）是殘留風險，見上方第 2 步。
 
 ## 回應碼速查
 
