@@ -1,7 +1,7 @@
 import { requireUser } from '@/web/supabase-server'
 import { createServerStore } from '@/store/server'
 import Link from 'next/link'
-import { getSecurityView, getSecurityFindings } from '@/web/security-queries'
+import { getSecurityView, getSecurityFindings, type FindingListItem } from '@/web/security-queries'
 import { LogSparkline } from '@/web/security-sparkline'
 import { formatDateTime } from '@/web/format'
 import { CHECK_LABEL, CHECK_ORDER, depFixedLabel, type OverallStatus } from '@/core/security/view'
@@ -27,6 +27,49 @@ const EMPTY_TEXT: Record<SecurityFindingStatus, string> = {
   ignored: '沒有已忽略的項目',
 }
 const DAY_MS = 86_400_000
+/** 「高」直接露出的筆數，其餘與中、低一樣預設折疊 */
+const HIGH_PREVIEW = 5
+const COLLAPSED_SEVERITIES: readonly FindingSeverity[] = ['medium', 'low']
+
+function SeverityHead({ severity, count }: { severity: FindingSeverity; count: number }) {
+  return (
+    <>
+      <span className={`badge security-sev-${severity}`}>{SEVERITY_LABEL[severity]}</span>
+      <span>{count} 項</span>
+    </>
+  )
+}
+
+function FindingItem({ finding: f, comments, scanStale, outOfWindow }: {
+  finding: FindingListItem
+  comments: readonly StoredComment[]
+  scanStale: boolean
+  outOfWindow: boolean
+}) {
+  return (
+    <li className="security-todo">
+      <div className="security-todo-body">
+        <p className="security-todo-title">{f.title}</p>
+        {f.recommendation !== '' && <div className="security-todo-rec">{f.recommendation}</div>}
+        <div className="security-todo-meta">
+          <span className="security-todo-service">{f.serviceName}</span>
+          <span className="security-todo-check">{CHECK_LABEL[f.check]}</span>
+          首次 {formatDateTime(f.firstSeenAt)} · 最後 {formatDateTime(f.lastSeenAt)}
+          {f.reopenCount > 0 && ` · 復發 ${f.reopenCount} 次`}
+          {f.keyFallback && <span className="security-stale">未分類</span>}
+          {scanStale && <span className="security-stale">掃描停擺，狀態可能過期</span>}
+          {outOfWindow && <span className="security-stale">已不在變動比對窗內</span>}
+        </div>
+      </div>
+      <FindingActions id={f.id} status={f.status} transitions={MANUAL_TRANSITIONS[f.status]} />
+      <details className="security-comments">
+        <summary>留言 ({comments.length})</summary>
+        <CommentThread comments={comments} />
+        <CommentForm action={addFindingCommentAction.bind(null, f.id)} />
+      </details>
+    </li>
+  )
+}
 
 export default async function SecurityPage({ searchParams }: { searchParams: Promise<{ tab?: string | string[] }> }) {
   const { tab: rawTab } = await searchParams
@@ -47,6 +90,16 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
   }
   const staleServices = new Set(view.staleServices.map((x) => x.serviceName))
   const windowStart = now.getTime() - BASELINE_WINDOW_DAYS * DAY_MS
+  const high = findings.items.filter((f) => f.severity === 'high')
+  const renderFinding = (f: FindingListItem) => (
+    <FindingItem
+      key={f.id}
+      finding={f}
+      comments={commentsByFinding.get(f.id) ?? []}
+      scanStale={f.status === 'open' && staleServices.has(f.serviceName)}
+      outOfWindow={f.status === 'open' && f.check === 'changes' && Date.parse(f.lastSeenAt) < windowStart}
+    />
+  )
 
   return (
     <main>
@@ -59,7 +112,7 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
         <div className="security-todos" role="alert">
           <ul>
             {view.staleServices.map((x) => (
-              <li key={x.serviceName} className="security-todo">
+              <li key={x.serviceName} className="security-alert">
                 <span className="badge security-sev-high">高</span>
                 <div className="security-todo-body">
                   <div>
@@ -91,41 +144,36 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
       {findings.items.length === 0 ? (
         <p className="hint">{EMPTY_TEXT[tab]}</p>
       ) : (
-        <ul>
-          {findings.items.map((f) => {
-            const comments = commentsByFinding.get(f.id) ?? []
-            return (
-            <li key={f.id} className="security-todo">
-              <span className={`badge security-sev-${f.severity}`}>{SEVERITY_LABEL[f.severity]}</span>
-              <div className="security-todo-body">
-                <div>
-                  <span className="security-todo-service">{f.serviceName}</span>
-                  <span className="security-todo-check">{CHECK_LABEL[f.check]}</span>
-                  {f.keyFallback && <span className="security-stale">未分類</span>}
-                  <span>{f.title}</span>
-                </div>
-                {f.recommendation !== '' && <div className="security-todo-rec">{f.recommendation}</div>}
-                <div className="security-todo-meta">
-                  首次 {formatDateTime(f.firstSeenAt)} · 最後 {formatDateTime(f.lastSeenAt)}
-                  {f.reopenCount > 0 && ` · 復發 ${f.reopenCount} 次`}
-                  {f.status === 'open' && staleServices.has(f.serviceName) && (
-                    <span className="security-stale">掃描停擺，狀態可能過期</span>
-                  )}
-                  {f.status === 'open' && f.check === 'changes' && Date.parse(f.lastSeenAt) < windowStart && (
-                    <span className="security-stale">已不在變動比對窗內</span>
-                  )}
-                </div>
-                <FindingActions id={f.id} status={f.status} transitions={MANUAL_TRANSITIONS[f.status]} />
-                <details className="security-comments">
-                  <summary>留言 ({comments.length})</summary>
-                  <CommentThread comments={comments} />
-                  <CommentForm action={addFindingCommentAction.bind(null, f.id)} />
-                </details>
-              </div>
-            </li>
+        // key：切換分頁時重掛，展開狀態不帶到另一個分頁
+        <div key={tab} className="security-groups">
+          <section className="security-group security-group-high" aria-labelledby="security-group-high">
+            <h3 id="security-group-high" className="security-group-head">
+              <SeverityHead severity="high" count={high.length} />
+            </h3>
+            {high.length === 0 ? (
+              <p className="hint">沒有高等級項目</p>
+            ) : (
+              <ul>{high.slice(0, HIGH_PREVIEW).map(renderFinding)}</ul>
+            )}
+            {high.length > HIGH_PREVIEW && (
+              <details className="security-group-more">
+                <summary>其餘 {high.length - HIGH_PREVIEW} 項</summary>
+                <ul>{high.slice(HIGH_PREVIEW).map(renderFinding)}</ul>
+              </details>
+            )}
+          </section>
+          {COLLAPSED_SEVERITIES.map((severity) => {
+            const items = findings.items.filter((f) => f.severity === severity)
+            return items.length === 0 ? null : (
+              <details key={severity} className="security-group">
+                <summary className="security-group-head">
+                  <SeverityHead severity={severity} count={items.length} />
+                </summary>
+                <ul>{items.map(renderFinding)}</ul>
+              </details>
             )
           })}
-        </ul>
+        </div>
       )}
     </section>
 
@@ -133,54 +181,59 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
         <p className="hint">尚無掃描資料。資料由每日排程的 security-scan workflow 推送。</p>
       ) : (
         <>
-          <div className="table-wrap">
-            <table className="security-matrix">
-              <thead>
-                <tr>
-                  <th scope="col">服務</th>
-                  <th scope="col">整體</th>
-                  {CHECK_ORDER.map((k) => (
-                    <th key={k} scope="col">{CHECK_LABEL[k]}</th>
-                  ))}
-                  <th scope="col">上次掃描</th>
-                </tr>
-              </thead>
-              <tbody>
-                {view.rows.map((row) => (
-                  <tr key={row.serviceId}>
-                    <th scope="row">
-                      {row.serviceName}
-                      {row.stale && <span className="security-stale">資料過期</span>}
-                    </th>
-                    <td>
-                      <span className="security-cell">
-                        <span className={`security-dot security-dot-${row.overall}`} aria-hidden />
-                        <span className="security-cell-text">{OVERALL_LABEL[row.overall]}</span>
-                      </span>
-                    </td>
-                    {CHECK_ORDER.map((k) => {
-                      const c = row.checks[k]
-                      const text = c.status === 'na' ? '不適用' : c.status === 'unknown' && c.summary === '' ? '未知' : c.summary
-                      // 過期列的結果不可再顯示成綠燈：一律用 unknown 的灰，文字保留但降低對比
-                      const dot = row.stale ? 'unknown' : c.status
-                      return (
-                        <td key={k}>
-                          <span className={row.stale ? 'security-cell is-stale' : 'security-cell'}>
-                            <span className={`security-dot security-dot-${dot}`} aria-hidden />
-                            {k === 'logVolume' && <LogSparkline sources={row.logVolume} />}
-                            <span className="security-cell-text">{text}</span>
-                          </span>
-                        </td>
-                      )
-                    })}
-                    <td className="cell-time">
-                      {formatDateTime(row.scannedAt)}
-                    </td>
+          <section className="panel" aria-labelledby="security-matrix-title">
+            <div className="panel-head">
+              <h2 id="security-matrix-title">各服務檢查結果</h2>
+            </div>
+            <div className="table-wrap">
+              <table className="security-matrix">
+                <thead>
+                  <tr>
+                    <th scope="col">服務</th>
+                    <th scope="col">整體</th>
+                    {CHECK_ORDER.map((k) => (
+                      <th key={k} scope="col">{CHECK_LABEL[k]}</th>
+                    ))}
+                    <th scope="col">上次掃描</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {view.rows.map((row) => (
+                    <tr key={row.serviceId}>
+                      <th scope="row">
+                        {row.serviceName}
+                        {row.stale && <span className="security-stale">資料過期</span>}
+                      </th>
+                      <td>
+                        <span className="security-cell">
+                          <span className={`security-dot security-dot-${row.overall}`} aria-hidden />
+                          <span className="security-cell-text">{OVERALL_LABEL[row.overall]}</span>
+                        </span>
+                      </td>
+                      {CHECK_ORDER.map((k) => {
+                        const c = row.checks[k]
+                        const text = c.status === 'na' ? '不適用' : c.status === 'unknown' && c.summary === '' ? '未知' : c.summary
+                        // 過期列的結果不可再顯示成綠燈：一律用 unknown 的灰，文字保留但降低對比
+                        const dot = row.stale ? 'unknown' : c.status
+                        return (
+                          <td key={k}>
+                            <span className={row.stale ? 'security-cell is-stale' : 'security-cell'}>
+                              <span className={`security-dot security-dot-${dot}`} aria-hidden />
+                              {k === 'logVolume' && <LogSparkline sources={row.logVolume} />}
+                              <span className="security-cell-text">{text}</span>
+                            </span>
+                          </td>
+                        )
+                      })}
+                      <td className="cell-time">
+                        {formatDateTime(row.scannedAt)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
 
           {/* 舊快照（本功能上線前）沒有套件掃描明細：明說，避免讀成「沒有漏洞」（spec §5.9） */}
           {view.rows.filter((r) => r.kind === 'vm' && r.deps === null).map((row) => (
@@ -188,9 +241,9 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
           ))}
 
           {view.rows.filter((r) => r.deps !== null && r.deps.length > 0).map((row) => (
-            <details key={row.serviceId} className="security-deps">
-              <summary>
-                {row.serviceName} 映像檔套件漏洞 <span className="hint">（比對 OSV.dev 漏洞資料庫）</span>
+            <details key={row.serviceId} className="security-group security-deps">
+              <summary className="security-group-head">
+                <span>{row.serviceName} 映像檔套件漏洞（比對 OSV.dev 漏洞資料庫）</span>
               </summary>
               {row.deps!.map((d) => (
                 <div key={`${d.image}-${d.containers.join(',')}`} className="security-deps-image">

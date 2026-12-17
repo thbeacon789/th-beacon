@@ -79,13 +79,16 @@ export default async function IssuesPage({
           </thead>
           <tbody>
             {issues.map((issue) => (
-              <tr key={issue.id}>
+              <tr
+                key={issue.id}
+                className={issue.status === 'resolved' || issue.status === 'ignored' ? 'is-closed' : undefined}
+              >
                 <td>
                   <span className={`badge badge-${issue.severity}`}>{issue.severity}</span>
                 </td>
                 <td>{issue.serviceName}</td>
                 <td>
-                  <Link href={`/issues/${issue.id}`}>
+                  <Link className="row-title" href={`/issues/${issue.id}`}>
                     {issue.errorType}: {issue.message.slice(0, 80)}
                   </Link>
                 </td>

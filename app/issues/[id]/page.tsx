@@ -41,10 +41,57 @@ export default async function IssueDetailPage({
           {issue.errorType}
         </h1>
       </div>
-      <p className="detail-message">{issue.message}</p>
+      <section className="panel" aria-label="狀態與操作">
+        <div className="panel-body">
+          <p className="detail-message">{issue.message}</p>
+          <ul className="meta">
+            <li>
+              <span className="meta-key">狀態</span>
+              <strong className="meta-val">{issue.status}</strong>
+            </li>
+            <li>
+              <span className="meta-key">次數</span>
+              <span className="meta-val">{issue.count}</span>
+            </li>
+            <li>
+              <span className="meta-key">first seen</span>
+              <span className="meta-val">{formatDateTime(issue.firstSeen)}</span>
+            </li>
+            <li>
+              <span className="meta-key">last seen</span>
+              <span className="meta-val">{formatDateTime(issue.lastSeen)}</span>
+            </li>
+            {issue.tags.length > 0 && (
+              <li>
+                <span className="meta-key">tags</span>
+                <span className="meta-val">{issue.tags.join(', ')}</span>
+              </li>
+            )}
+          </ul>
+          <p className="hint">severity 為歷史最高判級（只升不降）；降級請改操作狀態（resolve / ignore）。</p>
+          <div className="actions">
+            {NEXT_STATUSES.filter((s) => s !== issue.status && allowedFrom(s).includes(issue.status)).map((status) =>
+              status === 'resolved' ? (
+                <CloseWithNote
+                  key={status}
+                  action={resolveIssueAction.bind(null, issue.id)}
+                  label="標記為 resolved"
+                />
+              ) : (
+              <form key={status} action={changeIssueStatusAction.bind(null, issue.id, status)}>
+                <SubmitButton pendingLabel={`更新中…`}>{`標記為 ${status}`}</SubmitButton>
+              </form>
+              ),
+            )}
+          </div>
+        </div>
+      </section>
       {(ai !== null || judgment !== null || issue.aiFix !== null) && (
-        <section aria-labelledby="ai-triage-title">
-          <h2 id="ai-triage-title">AI 判定</h2>
+        <section className="panel" aria-labelledby="ai-triage-title">
+          <div className="panel-head">
+            <h2 id="ai-triage-title">AI 判定</h2>
+          </div>
+          <div className="panel-body">
           {ai !== null && (
           <ul className="meta">
             {ai.severity !== null && (
@@ -168,102 +215,73 @@ export default async function IssueDetailPage({
               />
             </div>
           )}
+          </div>
         </section>
       )}
-      <ul className="meta">
-        <li>
-          <span className="meta-key">狀態</span>
-          <strong className="meta-val">{issue.status}</strong>
-        </li>
-        <li>
-          <span className="meta-key">次數</span>
-          <span className="meta-val">{issue.count}</span>
-        </li>
-        <li>
-          <span className="meta-key">first seen</span>
-          <span className="meta-val">{formatDateTime(issue.firstSeen)}</span>
-        </li>
-        <li>
-          <span className="meta-key">last seen</span>
-          <span className="meta-val">{formatDateTime(issue.lastSeen)}</span>
-        </li>
-        {issue.tags.length > 0 && (
-          <li>
-            <span className="meta-key">tags</span>
-            <span className="meta-val">{issue.tags.join(', ')}</span>
-          </li>
-        )}
-      </ul>
-      <p className="hint">severity 為歷史最高判級（只升不降）；降級請改操作狀態（resolve / ignore）。</p>
-      <div className="actions">
-        {NEXT_STATUSES.filter((s) => s !== issue.status && allowedFrom(s).includes(issue.status)).map((status) =>
-          status === 'resolved' ? (
-            <CloseWithNote
-              key={status}
-              action={resolveIssueAction.bind(null, issue.id)}
-              label="標記為 resolved"
-            />
-          ) : (
-          <form key={status} action={changeIssueStatusAction.bind(null, issue.id, status)}>
-            <SubmitButton pendingLabel={`更新中…`}>{`標記為 ${status}`}</SubmitButton>
-          </form>
-          ),
-        )}
-      </div>
-      <h2>留言</h2>
-      <CommentThread comments={comments} />
-      <CommentForm action={addIssueCommentAction.bind(null, issue.id)} />
-      <h2>事件（最近 {events.length} 筆）</h2>
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">時間</th>
-              <th scope="col">來源</th>
-              <th scope="col">level</th>
-              <th scope="col">訊息</th>
-            </tr>
-          </thead>
-          <tbody>
-            {events.map((event) => (
-              <tr key={event.id}>
-                <td className="cell-time">{formatDateTimeSeconds(event.occurredAt)}</td>
-                <td>{event.source}</td>
-                <td>{event.level}</td>
-                <td>
-                  {event.message}
-                  {extractRunUrl(event.metadata) !== null && (
-                    <>
-                      {' '}
-                      <a
-                        className="link-external"
-                        href={extractRunUrl(event.metadata) as string}
-                        target="_blank"
-                        rel="noreferrer noopener"
-                      >
-                        查看 CI run
-                        <ExternalLinkIcon />
-                        <span className="sr-only">（在新分頁開啟）</span>
-                      </a>
-                    </>
-                  )}
-                  {event.metadata !== null && Object.keys(event.metadata as object).length > 0 && (
-                    <pre>{JSON.stringify(event.metadata, null, 2)}</pre>
-                  )}
-                </td>
-              </tr>
-            ))}
-            {events.length === 0 && (
+      <section className="panel" aria-labelledby="comments-title">
+        <div className="panel-head">
+          <h2 id="comments-title">留言</h2>
+        </div>
+        <div className="panel-body">
+          <CommentThread comments={comments} />
+          <CommentForm action={addIssueCommentAction.bind(null, issue.id)} />
+        </div>
+      </section>
+      <section className="panel" aria-labelledby="events-title">
+        <div className="panel-head">
+          <h2 id="events-title">事件（最近 {events.length} 筆）</h2>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
               <tr>
-                <td colSpan={4} className="empty">
-                  <strong>尚無事件紀錄</strong>
-                  <span>這筆 issue 的原始事件已超出保留範圍或尚未寫入。</span>
-                </td>
+                <th scope="col">時間</th>
+                <th scope="col">來源</th>
+                <th scope="col">level</th>
+                <th scope="col">訊息</th>
               </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {events.map((event) => (
+                <tr key={event.id}>
+                  <td className="cell-time">{formatDateTimeSeconds(event.occurredAt)}</td>
+                  <td>{event.source}</td>
+                  <td>{event.level}</td>
+                  <td>
+                    {event.message}
+                    {extractRunUrl(event.metadata) !== null && (
+                      <>
+                        {' '}
+                        <a
+                          className="link-external"
+                          href={extractRunUrl(event.metadata) as string}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                        >
+                          查看 CI run
+                          <ExternalLinkIcon />
+                          <span className="sr-only">（在新分頁開啟）</span>
+                        </a>
+                      </>
+                    )}
+                    {event.metadata !== null && Object.keys(event.metadata as object).length > 0 && (
+                      <pre>{JSON.stringify(event.metadata, null, 2)}</pre>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {events.length === 0 && (
+                <tr>
+                  <td colSpan={4} className="empty">
+                    <strong>尚無事件紀錄</strong>
+                    <span>這筆 issue 的原始事件已超出保留範圍或尚未寫入。</span>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </main>
   )
 }

@@ -1,6 +1,6 @@
 /* ============================================================
    Design tokens
-   配色維持原有 7 色，其餘皆由同色系推導的透明度層級。
+   配色維持原有 7 色，其餘皆由同色系推導的明度／透明度層級。
    ============================================================ */
 :root {
   /* --- 品牌色（不新增色相） --- */
@@ -13,12 +13,19 @@
   --lilac: #e2c7ff;
 
   /* --- 由上述色推導的表面／線條層級 --- */
-  --line: rgba(226, 199, 255, 0.25);
+  --line: rgba(226, 199, 255, 0.28);
   --line-strong: rgba(226, 199, 255, 0.45);
-  --panel: rgba(255, 255, 255, 0.05);
-  --panel-hover: rgba(255, 255, 255, 0.09);
-  --sunken: rgba(49, 46, 129, 0.55);
-  --fg-muted: rgba(255, 255, 255, 0.72);
+  /* 面板是 --bg 同色相壓暗的「實色」：頁面亮、區塊暗，邊界不靠細線也看得出來 */
+  --panel: #2a286f;
+  --panel-hover: #33308a;
+  /* 區塊標題帶：比面板亮一階，標示每個區塊的起點 */
+  --band: #3d3a94;
+  --sunken: #252363;
+
+  /* --- 文字角色（三者不可混用） ---
+     --fg 內容；--fg-muted 標籤／時間／說明；--lilac 只給可點擊的東西（連結、按鈕）。
+     --fg-muted 對白 2.3:1、在面板上 5.6:1：與內文拉得開，又仍過 AA。 */
+  --fg-muted: #a9a5e0;
 
   /* --- 間距（dashboard 密度） --- */
   --space-1: 0.25rem;
@@ -63,6 +70,11 @@ body {
   font-family: var(--font-body);
   font-size: 1rem;
   line-height: 1.5;
+}
+
+::placeholder {
+  color: var(--fg-muted);
+  opacity: 1;
 }
 
 /* 全站統一 focus 樣式：像素風硬邊，不依賴瀏覽器預設 */
@@ -138,7 +150,7 @@ a:hover {
 }
 
 .hint {
-  color: var(--lilac);
+  color: var(--fg-muted);
   font-size: 0.85rem;
   line-height: 1.45;
 }
@@ -167,7 +179,7 @@ pre {
   max-height: 18rem;
   background: var(--sunken);
   border: 1px solid var(--line);
-  color: var(--lilac);
+  color: var(--fg);
   font-family: var(--font-mono);
   font-size: 0.8rem;
   line-height: 1.45;
@@ -205,7 +217,7 @@ input {
   gap: var(--space-2);
   min-height: 2.5rem;
   padding: var(--space-2) var(--space-4);
-  background: var(--panel);
+  background: transparent;
   border: 1px solid var(--line-strong);
   color: var(--lilac);
   cursor: pointer;
@@ -436,6 +448,42 @@ button:disabled,
   margin: 0;
 }
 
+/* 區塊：標題帶＋內容，全站的「一個段落」都長這樣 */
+.panel {
+  margin: 0 0 var(--space-6);
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: var(--band);
+}
+.panel-head h2 {
+  margin: 0;
+}
+/* 標題帶比面板亮，說明文字改用連結色才有足夠對比 */
+.panel-head .hint {
+  margin: 0;
+  color: var(--lilac);
+}
+.panel-body {
+  padding: var(--space-4);
+}
+.panel-body > :last-child {
+  margin-bottom: 0;
+}
+.panel > .table-wrap {
+  border: 0;
+}
+/* 上方已有標題帶，表頭退回面板色，避免兩條帶子連成一片 */
+.panel > .table-wrap thead th {
+  background: var(--panel);
+}
+
 /* ============================================================
    總體健康度儀表（移植自 trading-stream mood meter）
    ============================================================ */
@@ -547,10 +595,10 @@ button:disabled,
 }
 .gauge-counts dt {
   font-family: var(--font-ui);
-  font-size: 0.72rem;
+  font-size: 0.8rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--lilac);
+  color: var(--fg-muted);
 }
 .gauge-counts dd {
   margin: 0;
@@ -589,6 +637,25 @@ button:disabled,
   font-size: 1.15rem;
   line-height: 1.3;
   overflow-wrap: anywhere;
+}
+
+/* 總覽卡片：標題帶＋異常時整張換框色，正常的卡片保持安靜 */
+.cards .card-head {
+  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--band);
+}
+.card-down {
+  border-color: var(--pink);
+}
+.card-degraded {
+  border-color: var(--yellow);
+}
+.cards .card-down .card-head {
+  background: color-mix(in srgb, var(--pink) 22%, var(--panel));
+}
+.cards .card-degraded .card-head {
+  background: color-mix(in srgb, var(--yellow) 18%, var(--panel));
 }
 
 /* 卡片底部的動作連結固定貼底，卡片高度不齊時視覺仍成列 */
@@ -712,10 +779,14 @@ button:disabled,
 .sev-P2 .sev-count {
   color: var(--lilac);
 }
-/* 0 筆時降成淡色，讓真正有值的欄位跳出來（標籤色塊維持原色不動） */
+/* 0 筆時數字與標籤一起退成次要色，只有真正有值的 severity 才有色塊 */
 .sev .sev-count.is-zero {
   color: var(--fg-muted);
-  opacity: 0.55;
+}
+.sev:has(.is-zero) .badge {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--fg-muted);
 }
 
 /* ============================================================
@@ -738,9 +809,8 @@ button:disabled,
   padding-left: var(--space-3);
   border-left: 2px solid var(--line);
 }
-/* 心跳區塊的字級階梯：名稱 → 摘要 → 執行時間 → 連結 → 最後成功。
-   四個級距刻意拉開，否則五行擠在 0.78–0.85rem 之間會糊成同一片
-   （中文在同字級下視覺又比拉丁字母重，差距要更明顯才看得出來）。 */
+/* 心跳區塊的層級：名稱 → 摘要 → 執行時間／連結／最後成功。
+   前兩級靠字級，後三者同字級、改靠顏色角色區分（見 tokens 的文字角色）。 */
 .heartbeat strong {
   flex-basis: 100%;
   font-family: var(--font-ui);
@@ -762,15 +832,15 @@ button:disabled,
 }
 .heartbeat-run {
   flex-basis: 100%;
-  font-size: 0.8rem;
+  font-size: 0.85rem;
   color: var(--fg-muted);
 }
 .heartbeat .link-external {
-  font-size: 0.78rem;
+  font-size: 0.85rem;
 }
 .heartbeat .hint {
   flex-basis: 100%;
-  font-size: 0.72rem;
+  font-size: 0.85rem;
 }
 /* 逾期沿用 P1 警示黃，不另引入色相 */
 .heartbeat.overdue {
@@ -798,8 +868,8 @@ button:disabled,
   flex-direction: column;
   gap: var(--space-1);
   font-family: var(--font-ui);
-  font-size: 0.75rem;
-  color: var(--lilac);
+  font-size: 0.8rem;
+  color: var(--fg-muted);
   letter-spacing: 0.04em;
 }
 .filters select {
@@ -822,7 +892,7 @@ button:disabled,
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-  margin: var(--space-4) 0 var(--space-6);
+  margin: var(--space-4) 0 0;
 }
 .actions form {
   margin: 0;
@@ -850,7 +920,7 @@ table {
 thead th {
   position: sticky;
   top: 0;
-  background: var(--bg); /* 不透明，sticky 時才能遮住下方捲動的列 */
+  background: var(--band); /* 不透明，sticky 時才能遮住下方捲動的列 */
   color: var(--gold);
   font-family: var(--font-ui);
   font-weight: 400;
@@ -881,11 +951,27 @@ tbody tr:last-child td {
   border-bottom: 0;
 }
 
+/* 列表裡的標題連結：白字當內容讀，底線保留可點擊的提示 */
+.row-title {
+  color: var(--fg);
+  text-decoration-color: var(--line-strong);
+}
+/* 已結案的列整列退後（badge 一併改空心），未處理的才跳出來 */
+tr.is-closed td,
+tr.is-closed .row-title {
+  color: var(--fg-muted);
+}
+tr.is-closed .badge {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--fg-muted);
+}
+
 /* 時間欄位不換行，避免一列被撐成三行 */
 .cell-time {
   white-space: nowrap;
   color: var(--fg-muted);
-  font-size: 0.85em;
+  font-size: 0.95em;
 }
 
 .empty {
@@ -896,7 +982,7 @@ tbody tr:last-child td {
 .empty strong {
   display: block;
   margin-bottom: var(--space-1);
-  color: var(--lilac);
+  color: var(--fg);
   font-family: var(--font-ui);
   font-weight: 400;
 }
@@ -905,9 +991,7 @@ tbody tr:last-child td {
    Issue 詳情
    ============================================================ */
 .detail-message {
-  padding: var(--space-3) var(--space-4);
-  background: var(--panel);
-  border-left: 2px solid var(--line-strong);
+  font-size: 1.05rem;
   overflow-wrap: anywhere;
 }
 
@@ -927,9 +1011,9 @@ tbody tr:last-child td {
 }
 .meta dt,
 .meta .meta-key {
-  color: var(--lilac);
+  color: var(--fg-muted);
   font-family: var(--font-ui);
-  font-size: 0.72rem;
+  font-size: 0.8rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
@@ -1025,7 +1109,7 @@ tbody tr:last-child td {
   padding: 0.1em 0.35em;
   background: var(--sunken);
   border: 1px solid var(--line);
-  color: var(--lilac);
+  color: var(--fg);
 }
 
 .doc-body .table-wrap {
@@ -1160,6 +1244,11 @@ tbody tr:last-child td {
 .reg-page > .card {
   gap: var(--space-4);
 }
+.reg-page > .card > h2 {
+  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--band);
+}
 
 .reg-guide h2,
 .reg-guide h3 {
@@ -1245,7 +1334,7 @@ tbody tr:last-child td {
   display: grid;
   gap: var(--space-1);
   font-size: 0.85rem;
-  color: var(--lilac);
+  color: var(--fg);
 }
 
 .reg-form input[type='text'],
@@ -1332,7 +1421,7 @@ tbody tr:last-child td {
   align-items: baseline;
   gap: var(--space-2);
   margin: 0;
-  color: var(--lilac);
+  color: var(--fg);
   font-family: var(--font-ui);
   font-size: 0.8rem;
   font-weight: 400;
@@ -1432,8 +1521,9 @@ tbody tr:last-child td {
   flex-wrap: wrap;
   gap: var(--space-3);
   align-items: center;
-  padding-bottom: var(--space-3);
-  border-bottom: 1px solid var(--line);
+  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--band);
 }
 .reg-service-head h3 {
   margin: 0;
@@ -1488,7 +1578,7 @@ tbody tr:last-child td {
 }
 .judgment-fieldset legend {
   padding: 0 var(--space-2);
-  color: var(--lilac);
+  color: var(--fg);
 }
 .judgment-choices {
   display: flex;
@@ -1564,7 +1654,7 @@ tbody tr:last-child td {
   min-width: 0;
 }
 .ai-stats-card-label {
-  color: var(--gold);
+  color: var(--fg-muted);
   font-size: 0.8rem;
   letter-spacing: 0.06em;
 }
@@ -1575,7 +1665,7 @@ tbody tr:last-child td {
   overflow-wrap: anywhere;
 }
 .ai-stats-sample {
-  font-size: 0.75rem;
+  font-size: 0.8rem;
   color: var(--fg-muted);
   white-space: nowrap;
 }
@@ -1624,22 +1714,43 @@ tbody tr:last-child td {
 .security-todos > h2 {
   margin-bottom: var(--space-3);
 }
-.security-todos ul {
+.security-todos ul:not(.comment-list) {
   list-style: none;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--line);
-  background: var(--panel);
 }
+/* 一筆發現：左邊讀內容、右邊動作；展開備註表單時動作區改佔整列 */
 .security-todo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-4);
+  padding: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+.security-todo > .security-comments {
+  grid-column: 1 / -1;
+}
+.security-finding-actions:has(textarea) {
+  grid-column: 1 / -1;
+}
+.security-alert {
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--pink) 22%, var(--panel));
+  border: 1px solid var(--pink);
 }
-.security-todo:last-child {
-  border-bottom: 0;
+.security-alert + .security-alert {
+  border-top: 0;
+}
+.security-alert .security-todo-rec {
+  color: var(--fg);
+}
+.security-todo-title {
+  margin: 0;
+  font-size: 1.05rem;
+  line-height: 1.4;
 }
 .security-todo-body {
   min-width: 0;
@@ -1662,14 +1773,83 @@ tbody tr:last-child td {
 }
 .security-tab {
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line);
-  color: var(--fg-muted);
+  border: 1px solid var(--line-strong);
+  color: var(--lilac);
   text-decoration: none;
 }
 .security-tab.is-active {
-  color: var(--gold);
+  background: var(--gold);
   border-color: var(--gold);
+  color: var(--bg);
 }
+.security-groups {
+  display: grid;
+  gap: var(--space-4);
+}
+.security-group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-2);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 1rem;
+  font-weight: 400;
+}
+.security-group {
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.security-group > .security-group-head {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--band);
+}
+/* 高等級是這頁的焦點：唯一有彩色框的一區 */
+.security-group-high {
+  border-color: var(--pink);
+}
+.security-group-high > .security-group-head {
+  background: color-mix(in srgb, var(--pink) 22%, var(--panel));
+}
+.security-group > .hint {
+  margin: 0;
+  padding: var(--space-4);
+}
+/* flex 會吃掉 summary 原生三角形，改用與 icon 同線寬的直角箭頭 */
+summary.security-group-head {
+  cursor: pointer;
+  list-style: none;
+}
+summary.security-group-head::-webkit-details-marker {
+  display: none;
+}
+summary.security-group-head::after {
+  content: '';
+  width: 0.55rem;
+  height: 0.55rem;
+  margin: 0 var(--space-1) 0 auto;
+  border: solid var(--lilac);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+  transition: transform var(--dur) var(--ease);
+}
+[open] > summary.security-group-head::after {
+  transform: rotate(45deg);
+}
+summary.security-group-head:hover {
+  background: color-mix(in srgb, var(--lilac) 14%, var(--band));
+}
+.security-group-more > summary {
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--line);
+  color: var(--lilac);
+  cursor: pointer;
+}
+.security-group-more > summary:hover {
+  color: var(--gold);
+}
+
 .security-todo-check {
   margin-right: var(--space-3);
   color: var(--fg-muted);
@@ -1683,7 +1863,8 @@ tbody tr:last-child td {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-  margin-top: var(--space-2);
+  align-items: flex-start;
+  align-content: flex-start;
 }
 .security-finding-form {
   display: flex;
@@ -1705,15 +1886,15 @@ tbody tr:last-child td {
 .security-matrix tbody th {
   position: sticky;
   left: 0;
-  /* 不透明，橫捲時才能遮住後方欄位：半透明的 panel 疊在不透明的 bg 上 */
-  background: linear-gradient(var(--panel), var(--panel)), var(--bg);
+  /* 不透明，橫捲時才能遮住後方欄位 */
+  background: var(--panel);
   font-weight: 400;
   white-space: nowrap;
   border-bottom: 1px solid var(--line);
 }
 /* 列 hover 時其他格是 --panel-hover，sticky 欄也要同色（仍為不透明） */
 .security-matrix tbody tr:hover th {
-  background: linear-gradient(var(--panel-hover), var(--panel-hover)), var(--bg);
+  background: var(--panel-hover);
 }
 .security-matrix thead th:first-child {
   left: 0;
@@ -1773,8 +1954,15 @@ tbody tr:last-child td {
 .security-spark rect.is-anomalous {
   fill: var(--pink);
 }
-.security-cell.is-stale {
-  opacity: 0.6;
+/* 正常／不適用的文字退成次要色，只有留意與需處理的格子有顏色 */
+.security-cell {
+  color: var(--fg-muted);
+}
+.security-cell:has(.security-dot-warn) {
+  color: var(--yellow);
+}
+.security-cell:has(.security-dot-bad) {
+  color: var(--pink);
 }
 .security-stale {
   margin-left: var(--space-2);
@@ -1783,7 +1971,7 @@ tbody tr:last-child td {
 }
 @media (max-width: 40rem) {
   .security-todo {
-    flex-direction: column;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-2);
   }
 }
@@ -1798,7 +1986,7 @@ tbody tr:last-child td {
 }
 .comment-item {
   padding: var(--space-3) var(--space-4);
-  background: var(--panel);
+  background: var(--sunken);
   border: 1px solid var(--line);
 }
 .comment-head {
@@ -1850,10 +2038,26 @@ tbody tr:last-child td {
 }
 .security-comments > summary {
   cursor: pointer;
-  color: var(--fg-muted);
+  color: var(--lilac);
   font-size: 0.85rem;
 }
 .security-comments[open] > summary {
   margin-bottom: var(--space-2);
   color: var(--gold);
+}
+.comment-form:last-child,
+.comment-list:last-child {
+  margin-bottom: 0;
+}
+
+/* 映像檔套件漏洞：與發現分區同一種折疊列 */
+.security-deps {
+  margin-top: var(--space-4);
+}
+.security-deps-image {
+  padding: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+.security-deps-image .security-todo-service {
+  font-size: 1rem;
 }

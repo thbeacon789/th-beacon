@@ -42,7 +42,7 @@ export default async function OverviewPage() {
         {overview.map((service) => {
           const health = HEALTH[service.healthStatus]
           return (
-          <div key={service.id} className="card">
+          <div key={service.id} className={`card card-${service.healthStatus}`}>
             <div className="card-head">
               <h2>{service.name}</h2>
               <span className={`status status-${service.healthStatus}`}>
@@ -70,9 +70,9 @@ export default async function OverviewPage() {
                     <span className="heartbeat-run">
                       {hb.lastRunAt === null
                         ? '從未回報'
-                        : `最後執行 ${formatDateTime(hb.lastRunAt)} ${
-                            hb.lastRunStatus === 'fail' ? '失敗' : '成功'
-                          }`}
+                        : `最後執行 ${formatDateTime(hb.lastRunAt)} `}
+                      {hb.lastRunAt !== null &&
+                        (hb.lastRunStatus === 'fail' ? <span className="status-down">失敗</span> : '成功')}
                     </span>
                     {hb.lastRunUrl !== null && (
                       <a
