@@ -18,3 +18,6 @@ supabase/.env
 
 # 實作流程暫存（SDD 報告、審閱 diff）
 .superpowers/
+
+# macOS
+.DS_Store
