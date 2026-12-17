@@ -1840,6 +1840,9 @@ summary.security-group-head::after {
 summary.security-group-head:hover {
   background: color-mix(in srgb, var(--lilac) 14%, var(--band));
 }
+.security-group-high > summary.security-group-head:hover {
+  background: color-mix(in srgb, var(--pink) 32%, var(--panel));
+}
 .security-group-more > summary {
   padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--line);

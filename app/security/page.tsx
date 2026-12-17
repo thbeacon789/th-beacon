@@ -27,7 +27,7 @@ const EMPTY_TEXT: Record<SecurityFindingStatus, string> = {
   ignored: '沒有已忽略的項目',
 }
 const DAY_MS = 86_400_000
-/** 「高」直接露出的筆數，其餘與中、低一樣預設折疊 */
+/** 「高」預設展開時露出的筆數，其餘再折一層 */
 const HIGH_PREVIEW = 5
 const COLLAPSED_SEVERITIES: readonly FindingSeverity[] = ['medium', 'low']
 
@@ -146,10 +146,11 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
       ) : (
         // key：切換分頁時重掛，展開狀態不帶到另一個分頁
         <div key={tab} className="security-groups">
-          <section className="security-group security-group-high" aria-labelledby="security-group-high">
-            <h3 id="security-group-high" className="security-group-head">
+          {/* open 只是初始值：prop 不變，Realtime 重繪不會蓋掉使用者手動的折疊 */}
+          <details open className="security-group security-group-high">
+            <summary className="security-group-head">
               <SeverityHead severity="high" count={high.length} />
-            </h3>
+            </summary>
             {high.length === 0 ? (
               <p className="hint">沒有高等級項目</p>
             ) : (
@@ -161,7 +162,7 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
                 <ul>{high.slice(HIGH_PREVIEW).map(renderFinding)}</ul>
               </details>
             )}
-          </section>
+          </details>
           {COLLAPSED_SEVERITIES.map((severity) => {
             const items = findings.items.filter((f) => f.severity === severity)
             return items.length === 0 ? null : (
