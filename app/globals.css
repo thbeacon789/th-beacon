@@ -1765,6 +1765,36 @@ tr.is-closed .badge {
   color: var(--fg-muted);
   font-size: 0.85rem;
 }
+/* 服務切換是第一層（底線式），狀態是第二層（方塊式），兩組不同形才看得出層級 */
+.security-service-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-5);
+  margin-bottom: var(--space-4);
+  border-bottom: 1px solid var(--line-strong);
+}
+.security-service-tabs a {
+  margin-bottom: -1px;
+  padding: var(--space-2) 0;
+  border-bottom: 3px solid transparent;
+  color: var(--lilac);
+  font-size: 1.05rem;
+  text-decoration: none;
+}
+.security-service-tabs a:hover {
+  border-bottom-color: var(--line-strong);
+  color: var(--gold);
+}
+.security-service-tabs a[aria-current='page'] {
+  border-bottom-color: var(--gold);
+  color: var(--gold);
+}
+.security-service-count {
+  margin-left: var(--space-1);
+  color: var(--fg-muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
 .security-tabs {
   display: flex;
   gap: var(--space-2);
@@ -1908,6 +1938,7 @@ summary.security-group-head:hover {
   flex: none;
   width: max-content;
   max-width: 8em;
+  overflow-wrap: anywhere; /* 映像檔路徑沒有斷點，不斷行會壓到隔壁欄 */
 }
 .security-spark {
   flex: none;

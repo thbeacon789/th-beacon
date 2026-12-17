@@ -38,21 +38,44 @@ export interface FindingListItem extends SecurityFindingRecord {
 const SEVERITY_RANK = { high: 0, medium: 1, low: 2 } as const
 const STATUSES: readonly SecurityFindingStatus[] = ['open', 'resolved', 'ignored']
 
-/** 三個 head count ＋ 一次列表（含服務名 join），共四個查詢 */
+export interface ServiceFindingCount {
+  id: string
+  name: string
+  /** 該服務在目前狀態分頁的筆數 */
+  count: number
+}
+
+/**
+ * 三個 head count ＋ 一次列表（含服務名 join）＋ 各服務在此 tab 的筆數，共五個查詢。
+ * serviceId 必須在查詢端過濾：resolved 有筆數上限，撈回來才篩會漏掉較舊的紀錄。
+ */
 export async function getSecurityFindings(
   client: Client,
   tab: SecurityFindingStatus,
-): Promise<{ items: FindingListItem[]; counts: Record<SecurityFindingStatus, number> }> {
+  serviceId: string | null = null,
+): Promise<{
+  items: FindingListItem[]
+  counts: Record<SecurityFindingStatus, number>
+  services: ServiceFindingCount[]
+}> {
   let listQuery = client.from('security_findings').select('*, services(name)').eq('status', tab)
+  if (serviceId !== null) listQuery = listQuery.eq('service_id', serviceId)
   if (tab === 'open') listQuery = listQuery.order('last_seen_at', { ascending: false })
   else listQuery = listQuery.order('status_changed_at', { ascending: false })
   if (tab === 'resolved') listQuery = listQuery.limit(RESOLVED_LIST_LIMIT)
 
-  const [listRes, ...countRes] = await Promise.all([
+  const countQuery = (st: SecurityFindingStatus) => {
+    const q = client.from('security_findings').select('id', { count: 'exact', head: true }).eq('status', st)
+    return serviceId === null ? q : q.eq('service_id', serviceId)
+  }
+
+  const [listRes, servicesRes, ...countRes] = await Promise.all([
     listQuery,
-    ...STATUSES.map((st) => client.from('security_findings').select('id', { count: 'exact', head: true }).eq('status', st)),
+    client.from('services').select('id, name, security_findings(count)').eq('security_findings.status', tab).order('name'),
+    ...STATUSES.map(countQuery),
   ])
   if (listRes.error) throw new Error(`資安發現查詢失敗：${listRes.error.message}`)
+  if (servicesRes.error) throw new Error(`資安發現服務計數失敗：${servicesRes.error.message}`)
   const counts = { open: 0, resolved: 0, ignored: 0 }
   STATUSES.forEach((st, i) => {
     const r = countRes[i]
@@ -66,5 +89,10 @@ export async function getSecurityFindings(
   }))
   // open：severity 優先，同級維持 lastSeenAt desc（Array.sort 為穩定排序）
   if (tab === 'open') items.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
-  return { items, counts }
+  const services = (servicesRes.data ?? []).map((svc) => ({
+    id: svc.id,
+    name: svc.name,
+    count: svc.security_findings[0]?.count ?? 0,
+  }))
+  return { items, counts, services }
 }
