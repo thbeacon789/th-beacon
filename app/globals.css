@@ -1843,16 +1843,6 @@ summary.security-group-head:hover {
 .security-group-high > summary.security-group-head:hover {
   background: color-mix(in srgb, var(--pink) 32%, var(--panel));
 }
-.security-group-more > summary {
-  padding: var(--space-3) var(--space-4);
-  border-top: 1px solid var(--line);
-  color: var(--lilac);
-  cursor: pointer;
-}
-.security-group-more > summary:hover {
-  color: var(--gold);
-}
-
 .security-todo-check {
   margin-right: var(--space-3);
   color: var(--fg-muted);

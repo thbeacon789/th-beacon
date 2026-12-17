@@ -27,8 +27,7 @@ const EMPTY_TEXT: Record<SecurityFindingStatus, string> = {
   ignored: '沒有已忽略的項目',
 }
 const DAY_MS = 86_400_000
-/** 「高」預設展開時露出的筆數，其餘再折一層 */
-const HIGH_PREVIEW = 5
+/** 預設折疊的等級；「高」預設全部展開 */
 const COLLAPSED_SEVERITIES: readonly FindingSeverity[] = ['medium', 'low']
 
 function SeverityHead({ severity, count }: { severity: FindingSeverity; count: number }) {
@@ -154,13 +153,7 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
             {high.length === 0 ? (
               <p className="hint">沒有高等級項目</p>
             ) : (
-              <ul>{high.slice(0, HIGH_PREVIEW).map(renderFinding)}</ul>
-            )}
-            {high.length > HIGH_PREVIEW && (
-              <details className="security-group-more">
-                <summary>其餘 {high.length - HIGH_PREVIEW} 項</summary>
-                <ul>{high.slice(HIGH_PREVIEW).map(renderFinding)}</ul>
-              </details>
+              <ul>{high.map(renderFinding)}</ul>
             )}
           </details>
           {COLLAPSED_SEVERITIES.map((severity) => {
