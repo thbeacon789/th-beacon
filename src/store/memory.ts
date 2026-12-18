@@ -7,6 +7,7 @@ import type { OpenIssue } from '@/core/health'
 import type { ServiceRecord, ServiceAuth, Store, StoredIssue, UpsertOutcome, PollConfig, PollableService, PollStateUpdate, LatestNotification, NotificationRecord, StoredHeartbeat, HeartbeatRun, RegisteredService, NewHeartbeat, IssueAiTriage, IssueAiFix, IncidentRoot, NewAiJudgment, StoredAiJudgment, NewAiUsage, NewSecurityScan } from '@/store/contracts'
 import type { StoredSecurityScan } from '@/core/security/view'
 import type { CommentKind, StoredComment } from '@/core/comments'
+import type { StatusEvent } from '@/core/status-history'
 import type { SecurityFindingRecord, SecurityFindingStatus, SecurityFindingWrite } from '@/core/security/findings'
 
 interface SeededRule {
@@ -31,6 +32,9 @@ export class InMemoryStore implements Store {
   private securityFindings: SecurityFindingRecord[] = []
   private issueComments: Array<StoredComment & { issueId: string }> = []
   private findingComments: Array<StoredComment & { findingId: string }> = []
+  // 鏡像 DB trigger（migration status_events）：狀態實際變更時各記一列
+  private issueStatusEvents: Array<StatusEvent & { issueId: string }> = []
+  private findingStatusEvents: Array<StatusEvent & { findingId: string }> = []
   private nextId = 1
 
   seedHeartbeat(serviceId: string, hb: Omit<StoredHeartbeat, 'serviceId'>): void {
@@ -148,6 +152,10 @@ export class InMemoryStore implements Store {
     }
 
     this.issues.set(key, issue)
+    if (existing?.status === 'resolved') {
+      // 復發重開不經 transitionIssueStatus：操作者一律為系統（null）
+      this.issueStatusEvents.push({ id: randomUUID(), issueId: issue.id, from: 'resolved', to: 'open', actor: null, createdAt: new Date().toISOString() })
+    }
     if (externalId !== null) this.dedup.set(`${event.serviceId}:${externalId}`, issue.id)
     return {
       issue: this.defensiveCopy(issue),
@@ -313,6 +321,9 @@ export class InMemoryStore implements Store {
         updated.resolvedBy = null
       }
       this.issues.set(key, updated)
+      if (issue.status !== to) {
+        this.issueStatusEvents.push({ id: randomUUID(), issueId, from: issue.status, to, actor, createdAt: nowIso })
+      }
       return { issue: this.defensiveCopy(updated), changed: true }
     }
     return null
@@ -591,7 +602,10 @@ export class InMemoryStore implements Store {
     for (const { id, expectedStatus, ...w } of rows) {
       if (id !== undefined) {
         const idx = this.securityFindings.findIndex((f) => f.id === id)
-        if (idx >= 0 && this.securityFindings[idx].status === expectedStatus) this.securityFindings[idx] = { ...w, id }
+        if (idx >= 0 && this.securityFindings[idx].status === expectedStatus) {
+          if (w.status !== expectedStatus) this.recordFindingStatusEvent(id, expectedStatus, w.status, w.statusChangedBy)
+          this.securityFindings[idx] = { ...w, id }
+        }
         continue
       }
       const exists = this.securityFindings.some((f) => f.serviceId === w.serviceId && f.fingerprint === w.fingerprint)
@@ -602,6 +616,7 @@ export class InMemoryStore implements Store {
   async setSecurityFindingStatus(id: string, to: SecurityFindingStatus, expectedFrom: SecurityFindingStatus, by: string, nowIso: string): Promise<boolean> {
     const f = this.securityFindings.find((x) => x.id === id)
     if (!f || f.status !== expectedFrom) return false
+    if (to !== expectedFrom) this.recordFindingStatusEvent(id, expectedFrom, to, by)
     f.status = to
     f.statusChangedAt = nowIso
     f.statusChangedBy = by
@@ -628,6 +643,20 @@ export class InMemoryStore implements Store {
   async listSecurityFindingComments(findingIds: readonly string[]): Promise<Array<StoredComment & { findingId: string }>> {
     if (findingIds.length === 0) return []
     return this.findingComments.filter((c) => findingIds.includes(c.findingId)).map((c) => ({ ...c }))
+  }
+
+  // 時間取寫入當下（鏡像 DB 的 created_at 預設值），不取 statusChangedAt（掃描時間）
+  private recordFindingStatusEvent(findingId: string, from: string, to: string, by: string | null): void {
+    this.findingStatusEvents.push({ id: randomUUID(), findingId, from, to, actor: by === 'system' ? null : by, createdAt: new Date().toISOString() })
+  }
+
+  async listIssueStatusEvents(issueId: string): Promise<StatusEvent[]> {
+    return this.issueStatusEvents.filter((e) => e.issueId === issueId).map(({ issueId: _issueId, ...e }) => e)
+  }
+
+  async listSecurityFindingStatusEvents(findingIds: readonly string[]): Promise<Array<StatusEvent & { findingId: string }>> {
+    if (findingIds.length === 0) return []
+    return this.findingStatusEvents.filter((e) => findingIds.includes(e.findingId)).map((e) => ({ ...e }))
   }
 
   private toComment(c: StoredComment): StoredComment {

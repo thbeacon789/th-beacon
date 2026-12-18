@@ -5,6 +5,7 @@ import type { DiscordMessage } from '@/notify/message'
 import type { DiagnosisCategory, HeartbeatDefinition, HeartbeatRunStatus } from '@/core/heartbeat'
 import type { StoredSecurityScan } from '@/core/security/view'
 import type { CommentKind, StoredComment } from '@/core/comments'
+import type { StatusEvent } from '@/core/status-history'
 import type { SecurityFindingRecord, SecurityFindingStatus, SecurityFindingWrite } from '@/core/security/findings'
 
 export type { IssueAiTriage, IssueAiFix }
@@ -258,4 +259,11 @@ export interface Store {
   addSecurityFindingComment(input: { findingId: string; author: string; body: string; kind: CommentKind }): Promise<StoredComment>
   /** 空陣列直接回 []（不查 DB）；created_at 升冪 */
   listSecurityFindingComments(findingIds: readonly string[]): Promise<Array<StoredComment & { findingId: string }>>
+  /**
+   * 狀態歷程由 DB trigger 在狀態變更的同一筆交易內寫入（見 migration status_events），沒有對應的寫入方法。
+   * created_at 升冪。
+   */
+  listIssueStatusEvents(issueId: string): Promise<StatusEvent[]>
+  /** 空陣列直接回 []（不查 DB）；created_at 升冪 */
+  listSecurityFindingStatusEvents(findingIds: readonly string[]): Promise<Array<StatusEvent & { findingId: string }>>
 }

@@ -23,11 +23,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **留言（已完成）**：issue 詳情頁與 `/security` 每條發現可隨時留言（表 `issue_comments`／`security_finding_comments`，RLS 無 policy）；Close（resolved）改兩段式可選填備註（`kind='resolve'`），僅 issue 的 close 備註經 `transitionIssue` 的 `resolveNote` 併入 Discord「已解決」討論串，資安永不發 Discord。Spec：`docs/superpowers/specs/2026-11-25-comments-design.md`；Plan：`docs/superpowers/plans/2026-11-25-comments.md`。
 
+**狀態歷程（已完成）**：issue 與資安發現每次狀態變更各記一列（表 `issue_status_events`／`security_finding_status_events`，RLS 無 policy），顯示於 issue 詳情頁「狀態歷程」與 `/security` 每條發現。**由 DB trigger 寫入，應用程式沒有寫入方法**——任何改 `status` 的路徑都會自動記錄，新增路徑時不必（也不可）另外補寫。操作者來源：issue 取 `issues.status_changed_by`（`transitionIssueStatus` 每次轉換都寫，系統為 null；錯誤復發以 `reopen_count` 遞增辨識並清為 null），資安發現取 `security_findings.status_changed_by`。`actor` 為 null＝系統。Migration：`supabase/migrations/20261218060000_status_events.sql`。
+
 **未完事項**：reopen 復發語意與恢復通知已隨告警生命週期完成；per-service `discord_webhook_url` 目前四個服務都未設，通知全走全域 `DISCORD_WEBHOOK_URL` fallback。部署清單見 `docs/superpowers/plans/2026-07-28-plan7-dashboard.md`。計畫都在 `docs/superpowers/plans/`，執行走 superpowers subagent-driven-development。
 
 ## 常用指令
 
-- `pnpm test`（Vitest 單元，零 DB 依賴）／`pnpm test:integration`（**只跑本地 stack**——它的 `cleanDatabase` 會清空十二張表，指向線上等於清空 production）／`pnpm typecheck`／`pnpm build`（next build；**勿跑 `pnpm dev`**）
+- `pnpm test`（Vitest 單元，零 DB 依賴）／`pnpm test:integration`（**只跑本地 stack**——它的 `cleanDatabase` 會清空十四張表，指向線上等於清空 production）／`pnpm typecheck`／`pnpm build`（next build；**勿跑 `pnpm dev`**）
 - 單檔測試：`pnpm vitest run tests/core/<name>.test.ts`
 - **開發資料庫＝線上專案**（`zyehvumbpciiqbuivnfw`）。本地 stack **只為整合測試存在**，不是開發環境。
 - Schema 變更：`supabase migration new <name>` → 編輯 SQL → `supabase db push`（套上線上）→ `supabase db advisors --type security`（或 MCP `get_advisors`）→ `pnpm db:types`（從線上重生 `src/db/database.types.ts`，自動產物勿手改）

@@ -11,6 +11,8 @@ import { isSafePrUrl } from '@/core/ai-fix'
 import { CommentThread } from '@/web/comment-thread'
 import { CommentForm } from '@/web/comment-form'
 import { CloseWithNote } from '@/web/close-with-note'
+import { StatusHistory } from '@/web/status-history'
+import { describeStatusActor } from '@/core/status-history'
 import { changeIssueStatusAction, addIssueCommentAction, resolveIssueAction } from '../actions'
 
 export const dynamic = 'force-dynamic'
@@ -25,13 +27,15 @@ export default async function IssueDetailPage({
   const { id } = await params
   // 與 requireUser 並行（理由同 app/page.tsx）
   const store = createServerStore()
-  const [, detail, comments] = await Promise.all([
+  const [, detail, comments, statusEvents] = await Promise.all([
     requireUser(),
     getIssueDetail(store.rawClient(), id),
     isUuid(id) ? store.listIssueComments(id) : Promise.resolve([]),
+    isUuid(id) ? store.listIssueStatusEvents(id) : Promise.resolve([]),
   ])
   if (detail === null) notFound()
   const { issue, ai, judgment, serviceName, events } = detail
+  const lastChange = statusEvents.at(-1)
 
   return (
     <main>
@@ -49,6 +53,14 @@ export default async function IssueDetailPage({
               <span className="meta-key">狀態</span>
               <strong className="meta-val">{issue.status}</strong>
             </li>
+            {lastChange !== undefined && (
+              <li>
+                <span className="meta-key">最後操作</span>
+                <span className="meta-val">
+                  {describeStatusActor('issue', lastChange)} · {formatDateTime(lastChange.createdAt)}
+                </span>
+              </li>
+            )}
             <li>
               <span className="meta-key">次數</span>
               <span className="meta-val">{issue.count}</span>
@@ -218,6 +230,14 @@ export default async function IssueDetailPage({
           </div>
         </section>
       )}
+      <section className="panel" aria-labelledby="status-history-title">
+        <div className="panel-head">
+          <h2 id="status-history-title">狀態歷程</h2>
+        </div>
+        <div className="panel-body">
+          <StatusHistory subject="issue" events={statusEvents} />
+        </div>
+      </section>
       <section className="panel" aria-labelledby="comments-title">
         <div className="panel-head">
           <h2 id="comments-title">留言</h2>

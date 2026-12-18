@@ -324,6 +324,41 @@ export type Database = {
           },
         ]
       }
+      issue_status_events: {
+        Row: {
+          actor: string | null
+          created_at: string
+          from_status: string
+          id: string
+          issue_id: string
+          to_status: string
+        }
+        Insert: {
+          actor?: string | null
+          created_at?: string
+          from_status: string
+          id?: string
+          issue_id: string
+          to_status: string
+        }
+        Update: {
+          actor?: string | null
+          created_at?: string
+          from_status?: string
+          id?: string
+          issue_id?: string
+          to_status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "issue_status_events_issue_id_fkey"
+            columns: ["issue_id"]
+            isOneToOne: false
+            referencedRelation: "issues"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       issues: {
         Row: {
           acknowledged_at: string | null
@@ -356,6 +391,7 @@ export type Database = {
           service_id: string
           severity: string
           status: string
+          status_changed_by: string | null
           tags: string[]
           updated_at: string
         }
@@ -390,6 +426,7 @@ export type Database = {
           service_id: string
           severity?: string
           status?: string
+          status_changed_by?: string | null
           tags?: string[]
           updated_at?: string
         }
@@ -424,6 +461,7 @@ export type Database = {
           service_id?: string
           severity?: string
           status?: string
+          status_changed_by?: string | null
           tags?: string[]
           updated_at?: string
         }
@@ -531,6 +569,41 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "security_finding_comments_finding_id_fkey"
+            columns: ["finding_id"]
+            isOneToOne: false
+            referencedRelation: "security_findings"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      security_finding_status_events: {
+        Row: {
+          actor: string | null
+          created_at: string
+          finding_id: string
+          from_status: string
+          id: string
+          to_status: string
+        }
+        Insert: {
+          actor?: string | null
+          created_at?: string
+          finding_id: string
+          from_status: string
+          id?: string
+          to_status: string
+        }
+        Update: {
+          actor?: string | null
+          created_at?: string
+          finding_id?: string
+          from_status?: string
+          id?: string
+          to_status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "security_finding_status_events_finding_id_fkey"
             columns: ["finding_id"]
             isOneToOne: false
             referencedRelation: "security_findings"

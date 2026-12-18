@@ -46,6 +46,7 @@ const issueRow: IssueRow = {
   acknowledged_by: null,
   resolved_at: null,
   resolved_by: null,
+  status_changed_by: null,
   reopen_count: 0,
   incident_first_seen: '2026-07-27T10:00:00+00:00',
   incident_count: 3,

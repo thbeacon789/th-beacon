@@ -8,6 +8,7 @@ import type { StoredSecurityScan } from '@/core/security/view'
 import type { SecurityFindingRecord, SecurityFindingStatus, SecurityFindingWrite } from '@/core/security/findings'
 import type { CheckKey, FindingSeverity } from '@/core/security/types'
 import type { CommentKind, StoredComment } from '@/core/comments'
+import type { StatusEvent } from '@/core/status-history'
 import type { IssueAiFix, IssueAiTriage, ServiceRecord, StoredIssue, PollConfig, StoredHeartbeat, StoredAiJudgment } from '@/store/contracts'
 
 type IssueRow = Database['public']['Tables']['issues']['Row']
@@ -38,6 +39,10 @@ export const narrowCommentKind = (v: string): CommentKind => narrow(v, COMMENT_K
 
 export function rowToComment(row: { id: string; author: string; body: string; kind: string; created_at: string }): StoredComment {
   return { id: row.id, author: row.author, body: row.body, kind: narrowCommentKind(row.kind), createdAt: row.created_at }
+}
+
+export function rowToStatusEvent(row: { id: string; from_status: string; to_status: string; actor: string | null; created_at: string }): StatusEvent {
+  return { id: row.id, from: row.from_status, to: row.to_status, actor: row.actor, createdAt: row.created_at }
 }
 
 const CATEGORIES: readonly DiagnosisCategory[] = ['env', 'app']

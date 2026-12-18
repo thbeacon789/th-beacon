@@ -7,6 +7,7 @@ import type { DiscordMessage } from '@/notify/message'
 import type { ServiceRecord, ServiceAuth, Store, StoredIssue, UpsertOutcome, PollableService, PollStateUpdate, LatestNotification, NotificationRecord, StoredHeartbeat, HeartbeatRun, RegisteredService, NewHeartbeat, IssueAiTriage, IssueAiFix, IncidentRoot, NewAiJudgment, StoredAiJudgment, NewAiUsage, NewSecurityScan } from '@/store/contracts'
 import type { StoredSecurityScan } from '@/core/security/view'
 import type { CommentKind, StoredComment } from '@/core/comments'
+import type { StatusEvent } from '@/core/status-history'
 import type { SecurityFindingRecord, SecurityFindingStatus, SecurityFindingWrite } from '@/core/security/findings'
 import {
   narrowIssueStatus,
@@ -19,6 +20,7 @@ import {
   rowToAiJudgment,
   rowToSecurityScan,
   rowToComment,
+  rowToStatusEvent,
   rowToSecurityFinding,
   securityFindingWriteToRow,
 } from '@/store/mapping'
@@ -237,7 +239,8 @@ export class SupabaseStore implements Store {
     nowIso: string,
     expectedReopenCount?: number,
   ): Promise<{ issue: StoredIssue; changed: boolean } | null> {
-    const patch: Database['public']['Tables']['issues']['Update'] = { status: to }
+    // status_changed_by 每次轉換都寫（系統為 null）：狀態歷程的 trigger 以它為操作者
+    const patch: Database['public']['Tables']['issues']['Update'] = { status: to, status_changed_by: actor }
     if (to === 'acknowledged') {
       patch.acknowledged_at = nowIso
       patch.acknowledged_by = actor
@@ -678,5 +681,26 @@ export class SupabaseStore implements Store {
       .order('created_at', { ascending: true })
     if (error) throw new Error(`listSecurityFindingComments failed: ${error.message}`)
     return data.map((r) => ({ ...rowToComment(r), findingId: r.finding_id }))
+  }
+
+  async listIssueStatusEvents(issueId: string): Promise<StatusEvent[]> {
+    const { data, error } = await this.client
+      .from('issue_status_events')
+      .select('*')
+      .eq('issue_id', issueId)
+      .order('created_at', { ascending: true })
+    if (error) throw new Error(`listIssueStatusEvents failed: ${error.message}`)
+    return data.map(rowToStatusEvent)
+  }
+
+  async listSecurityFindingStatusEvents(findingIds: readonly string[]): Promise<Array<StatusEvent & { findingId: string }>> {
+    if (findingIds.length === 0) return []
+    const { data, error } = await this.client
+      .from('security_finding_status_events')
+      .select('*')
+      .in('finding_id', [...findingIds])
+      .order('created_at', { ascending: true })
+    if (error) throw new Error(`listSecurityFindingStatusEvents failed: ${error.message}`)
+    return data.map((r) => ({ ...rowToStatusEvent(r), findingId: r.finding_id }))
   }
 }

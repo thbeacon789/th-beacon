@@ -14,6 +14,8 @@ import { CommentThread } from '@/web/comment-thread'
 import { CommentForm } from '@/web/comment-form'
 import { addFindingCommentAction } from './actions'
 import type { StoredComment } from '@/core/comments'
+import { StatusHistory } from '@/web/status-history'
+import { describeStatusActor, type StatusEvent } from '@/core/status-history'
 
 export const dynamic = 'force-dynamic'
 
@@ -50,9 +52,10 @@ function SeverityHead({ severity, count }: { severity: FindingSeverity; count: n
   )
 }
 
-function FindingItem({ finding: f, comments, scanStale, outOfWindow }: {
+function FindingItem({ finding: f, comments, statusEvents, scanStale, outOfWindow }: {
   finding: FindingListItem
   comments: readonly StoredComment[]
+  statusEvents: readonly StatusEvent[]
   scanStale: boolean
   outOfWindow: boolean
 }) {
@@ -70,12 +73,23 @@ function FindingItem({ finding: f, comments, scanStale, outOfWindow }: {
           {scanStale && <span className="security-stale">掃描停擺，狀態可能過期</span>}
           {outOfWindow && <span className="security-stale">已不在變動比對窗內</span>}
         </div>
+        {/* 取發現本身的欄位而非歷程：歷程功能上線前就關閉／忽略的項目也看得到是誰按的 */}
+        {f.status !== 'open' && (
+          <div className="security-todo-meta">
+            {TAB_LABEL[f.status]}：{describeStatusActor('finding', { actor: f.statusChangedBy, to: f.status })} ·{' '}
+            {formatDateTime(f.statusChangedAt)}
+          </div>
+        )}
       </div>
       <FindingActions id={f.id} status={f.status} transitions={MANUAL_TRANSITIONS[f.status]} />
       <details className="security-comments">
         <summary>留言 ({comments.length})</summary>
         <CommentThread comments={comments} />
         <CommentForm action={addFindingCommentAction.bind(null, f.id)} />
+      </details>
+      <details className="security-comments">
+        <summary>狀態歷程 ({statusEvents.length})</summary>
+        <StatusHistory subject="finding" events={statusEvents} labels={TAB_LABEL} />
       </details>
     </li>
   )
@@ -93,7 +107,17 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
     getSecurityView(client, now),
     getSecurityFindings(client, tab, serviceId),
   ])
-  const commentRows = await createServerStore().listSecurityFindingComments(findings.items.map((f) => f.id))
+  const findingIds = findings.items.map((f) => f.id)
+  const [commentRows, statusEventRows] = await Promise.all([
+    createServerStore().listSecurityFindingComments(findingIds),
+    createServerStore().listSecurityFindingStatusEvents(findingIds),
+  ])
+  const statusEventsByFinding = new Map<string, StatusEvent[]>()
+  for (const { findingId, ...e } of statusEventRows) {
+    const list = statusEventsByFinding.get(findingId) ?? []
+    list.push(e)
+    statusEventsByFinding.set(findingId, list)
+  }
   const commentsByFinding = new Map<string, StoredComment[]>()
   for (const { findingId, ...c } of commentRows) {
     const list = commentsByFinding.get(findingId) ?? []
@@ -112,6 +136,7 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
       key={f.id}
       finding={f}
       comments={commentsByFinding.get(f.id) ?? []}
+      statusEvents={statusEventsByFinding.get(f.id) ?? []}
       scanStale={f.status === 'open' && staleServices.has(f.serviceName)}
       outOfWindow={f.status === 'open' && f.check === 'changes' && Date.parse(f.lastSeenAt) < windowStart}
     />
