@@ -387,18 +387,46 @@ describe('docs-refresh.sh', () => {
       expect(r.ghCalls[0]).toEqual(expect.arrayContaining(['--repo', 'o/r']))
     })
 
-    it('gh pr list 失敗 → STATUS=skipped，不呼叫模型', async () => {
+    it('DOCS_REFRESH_REPO 優先於 GITHUB_REPOSITORY：gh pr list 帶 DOCS_REFRESH_REPO 的值', async () => {
+      const r = await run('incremental', { DOCS_REFRESH_REPO: 'target/repo', GITHUB_REPOSITORY: 'o/other' })
+      const i = r.ghCalls[0].indexOf('--repo')
+      expect(r.ghCalls[0][i + 1]).toBe('target/repo')
+      expect(r.ghCalls[0]).not.toContain('o/other')
+    })
+
+    it('去重查詢前印出 target repo 行（DOCS_REFRESH_REPO、GITHUB_REPOSITORY、或 (origin)）', async () => {
+      const a = await run('incremental', { DOCS_REFRESH_REPO: 'target/repo', GITHUB_REPOSITORY: 'o/other' })
+      expect(a.stdout).toContain('docs-refresh: target repo target/repo\n')
+      const b = await run('incremental', { GITHUB_REPOSITORY: 'o/r' })
+      expect(b.stdout).toContain('docs-refresh: target repo o/r\n')
+      const c = await run('incremental')
+      expect(c.stdout).toContain('docs-refresh: target repo (origin)\n')
+      expect(c.ghCalls[c.ghCalls.length - 1]).not.toContain('--repo') // ghCalls 跨本測試的三次執行累積，取最後一次
+    })
+
+    it('gh pr list 失敗 → STATUS=failed（去重查詢失敗），不呼叫模型', async () => {
       fs.writeFileSync(path.join(rec, 'gh-fail-list'), '1')
       const r = await run('incremental')
       expect(r.status).toBe(0)
-      expect(r.stdout).toContain('STATUS=skipped')
+      expect(r.stdout).toContain('STATUS=failed')
+      expect(r.stdout).not.toContain('STATUS=skipped')
+      expect(r.stdout).toMatch(/SUMMARY=.*去重查詢失敗/)
       expect(r.calls).toBe(0)
     })
 
-    it('gh pr list 輸出無法解析 → STATUS=skipped，不呼叫模型', async () => {
+    it('gh pr list 輸出無法解析 → STATUS=failed（去重查詢失敗），不呼叫模型', async () => {
       fs.writeFileSync(path.join(rec, 'gh-open-prs.json'), 'not json')
       const r = await run('incremental')
-      expect(r.stdout).toContain('STATUS=skipped')
+      expect(r.stdout).toContain('STATUS=failed')
+      expect(r.stdout).toMatch(/SUMMARY=.*去重查詢失敗/)
+      expect(r.calls).toBe(0)
+    })
+
+    it('gh pr list 輸出空白 → STATUS=failed（去重查詢失敗），不呼叫模型', async () => {
+      fs.writeFileSync(path.join(rec, 'gh-open-prs.json'), '')
+      const r = await run('incremental')
+      expect(r.stdout).toContain('STATUS=failed')
+      expect(r.stdout).toMatch(/SUMMARY=.*去重查詢失敗/)
       expect(r.calls).toBe(0)
     })
   })
@@ -475,6 +503,7 @@ describe('docs-refresh.sh', () => {
       expect(arg('--max-budget-usd')).toBe('5')
       expect(arg('--max-turns')).toBe('80')
       expect(r.argv).not.toContain('--append-system-prompt-file')
+      expect(r.argv).toContain('--strict-mcp-config') // 目標 repo 可能追蹤 .mcp.json；CLI 2.1.325 的 --help 列有此旗標
       const schema = JSON.parse(arg('--json-schema')) as { required: string[] }
       expect(schema.required.sort()).toEqual(['changes', 'deletes', 'moves', 'needsHuman', 'summary'])
     })
@@ -573,7 +602,10 @@ describe('docs-refresh.sh', () => {
         expect(t).not.toContain('換句話說')
         expect(t).toContain('同義改寫')
         expect(t).toContain('明確仍在進行')
-        expect(t).toContain('保持原相對路徑')
+        expect(t).toContain('去掉與封存目錄共同的上層路徑')
+        expect(t).toContain('docs/archive/reports/a.md')
+        expect(t).toContain('docs/archive/apps/web/X.md')
+        expect(t).not.toContain('<封存目錄>/docs/reports/a.md')
       })
 
       it('固定正文排在 stdin 最前面，動態段在後', async () => {
@@ -1223,7 +1255,8 @@ describe('docs-refresh.sh', () => {
             needsHuman: [{ file: evil, question: evil }],
           }),
         })
-        const t = fs.readFileSync(f, 'utf8')
+        // 乾跑另附的 diff 區段（fenced code）是 repo 內容本身，不屬於 agent 欄位；PR 描述部分才需乾淨
+        const t = fs.readFileSync(f, 'utf8').split('\n## 乾跑變更')[0]
         expect(t).toContain('ready')
         expectClean(t, ['## docs-refresh', ...HEADINGS])
       })
@@ -1247,6 +1280,30 @@ describe('docs-refresh.sh', () => {
       await run('full', {}, { writes: edit, stdout: agentOut({ changes: [{ file: 'README.md', what: 'あ'.repeat(1000), evidence: 'e' }] }) })
       const row = body().split('\n').find((l) => l.startsWith('| `README.md`'))!
       expect(row).toContain('…')
+      expect(row.length).toBeLessThan(400)
+    })
+
+    it('needsHuman.question、deletes.reason、moves.reason 上限 1000；changes.what 維持 300', async () => {
+      const long = 'あ'.repeat(900)
+      const huge = 'あ'.repeat(3000)
+      await run('full', {}, {
+        writes: edit,
+        stdout: agentOut({
+          changes: [{ file: 'README.md', what: long, evidence: 'e' }],
+          deletes: [{ file: 'docs/legacy.md', reason: long }],
+          moves: [{ from: 'docs/報告.md', to: 'docs/archive/報告.md', reason: huge }],
+          needsHuman: [{ file: 'README.md', question: long }],
+        }),
+      })
+      const b = body()
+      expect(b).toContain('- `docs/legacy.md`：' + long + '\n') // 900 字不被截斷
+      expect(b).toContain('- `README.md`：' + long + '\n')
+      const mvLine = b.split('\n').find((l) => l.startsWith('- `docs/報告.md`'))!
+      expect(mvLine).toContain('…')
+      expect(mvLine.length).toBeLessThan(1100)
+      expect(mvLine.length).toBeGreaterThan(900)
+      const row = b.split('\n').find((l) => l.startsWith('| `README.md`'))!
+      expect(row).toContain('…') // what 仍是 300
       expect(row.length).toBeLessThan(400)
     })
 
@@ -1349,13 +1406,198 @@ describe('docs-refresh.sh', () => {
 
     it('COST_USD 取自 agent 輸出的 total_cost_usd', async () => {
       const r = await run('full', {}, { writes: edit, stdout: agentOut({}, { total_cost_usd: 1.2345 }) })
-      expect(r.stdout).toContain('COST_USD=1.2345')
-      expect(body()).toContain('- 費用：US$1.2345')
+      expect(r.stdout).toContain('COST_USD=1.23')
+      expect(body()).toContain('- 費用：US$1.23')
+    })
+
+    it('費用四捨五入到小數兩位（stdout、PR 描述、step summary 一致）', async () => {
+      const f = path.join(dir, 'step-summary.md')
+      const r = await run('full', { GITHUB_STEP_SUMMARY: f }, { writes: edit, stdout: agentOut({}, { total_cost_usd: 1.6736683999999997 }) })
+      expect(r.stdout).toContain('COST_USD=1.67\n')
+      expect(body()).toContain('- 費用：US$1.67\n')
+      expect(fs.readFileSync(f, 'utf8')).toContain('- 費用：US$1.67\n')
+      expect(r.stdout + body()).not.toContain('1.6736')
+    })
+
+    it('費用為整數或無費用 → 整數補成兩位小數；沒有費用維持空白', async () => {
+      const a = await run('full', {}, { writes: edit, stdout: agentOut({}, { total_cost_usd: 3 }) })
+      expect(a.stdout).toContain('COST_USD=3.00\n')
+      sh(repo, 'switch', '-q', 'main')
+      sh(repo, 'branch', '-q', '-D', 'beacon/docs-refresh')
+      const b = await run('full', {}, { writes: edit, stdout: agentOut({}, { total_cost_usd: null }) })
+      expect(b.stdout).toContain('COST_USD=\n')
+      expect(body()).toContain('- 費用：未知')
     })
 
     it('stdout 結尾仍是 STATUS／COST_USD／SUMMARY 三行', async () => {
       const r = await run('full', {}, { writes: edit, stdout: agentOut() })
       expect(r.stdout.trimEnd().split('\n').slice(-3).map((l) => l.split('=')[0])).toEqual(['STATUS', 'COST_USD', 'SUMMARY'])
+    })
+  })
+
+  // ---------- 最終修正輪 ----------
+  describe('最終修正輪', () => {
+    const edit = { 'README.md': '# demo\nnew line\n' }
+    const body = () => readRec('pr-body.md')
+
+    describe('T1：UTF-8 語系', () => {
+      // 實測：macOS bash 3.2 在 UTF-8 語系下，$BRANCH 後緊接全形括號會被當成變數名的一部分（unbound variable → exit 1）
+      it.each(['en_US.UTF-8', 'zh_TW.UTF-8'])('LC_ALL=%s：成功路徑跑完整流程，exit 0 且 STATUS=pr_opened', async (loc) => {
+        const r = await run('full', { LC_ALL: loc, LANG: loc }, { writes: edit, stdout: agentOut() })
+        expect(r.status).toBe(0)
+        expect(r.stdout).toContain('STATUS=pr_opened')
+        expect(r.stderr).not.toContain('unbound variable')
+      })
+
+      it.each(['en_US.UTF-8', 'zh_TW.UTF-8'])('LC_ALL=%s：乾跑路徑 exit 0 且 STATUS=ready', async (loc) => {
+        const r = await run('full', { LC_ALL: loc, LANG: loc, DOCS_REFRESH_DRY_RUN: '1' }, { writes: edit, stdout: agentOut() })
+        expect(r.status).toBe(0)
+        expect(r.stdout).toContain('STATUS=ready')
+        expect(r.stderr).not.toContain('unbound variable')
+        expect(r.stdout).toContain('git diff main...beacon/docs-refresh 檢視')
+      })
+
+      it('靜態：非註解行不含「$識別字」後緊接非 ASCII 字元（改用 ${識別字}）', () => {
+        const bad = fs
+          .readFileSync(SCRIPT, 'utf8')
+          .split('\n')
+          .map((l, i) => ({ l, n: i + 1 }))
+          .filter(({ l }) => !/^\s*#/.test(l))
+          .filter(({ l }) => /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7f]/.test(l))
+        expect(bad.map(({ n, l }) => `${n}: ${l.trim()}`)).toEqual([])
+      })
+    })
+
+    describe('F5：單檔位元組上限', () => {
+      it('單行超過預設 524288 位元組的 .md → failed', async () => {
+        const r = await run('full', {}, { writes: { 'README.md': 'x'.repeat(600_000) + '\n' }, stdout: agentOut() })
+        expectFailed(r, 'file too large')
+        expect(r.stdout).toContain('README.md')
+      })
+
+      it('剛好等於上限 → 通過；上限可由 DOCS_REFRESH_MAX_FILE_BYTES 調整', async () => {
+        const ok = await run('full', { DOCS_REFRESH_MAX_FILE_BYTES: '1000' }, { writes: { 'README.md': 'x'.repeat(999) + '\n' }, stdout: agentOut() })
+        expectPassed(ok)
+        sh(repo, 'switch', '-q', 'main')
+        sh(repo, 'branch', '-q', '-D', 'beacon/docs-refresh')
+        const bad = await run('full', { DOCS_REFRESH_MAX_FILE_BYTES: '1000' }, { writes: { 'README.md': 'x'.repeat(1000) + '\n' }, stdout: agentOut() })
+        expectFailed(bad, 'file too large')
+      })
+
+      it('新增檔超過上限也算；刪除與原樣搬移不受限', async () => {
+        const r = await run('full', { DOCS_REFRESH_MAX_FILE_BYTES: '100' }, { writes: { 'docs/new.md': 'y'.repeat(200) + '\n' }, stdout: agentOut() })
+        expectFailed(r, 'file too large')
+        const big = 'z'.repeat(500) + '\n'
+        sh(repo, 'switch', '-q', 'main')
+        fs.writeFileSync(path.join(repo, 'docs/legacy.md'), big)
+        sh(repo, 'add', 'docs/legacy.md')
+        sh(repo, 'commit', '-q', '-m', 'big')
+        const m = await run('full', { DOCS_REFRESH_MAX_FILE_BYTES: '100' }, { stdout: agentOut({ moves: [mv('docs/legacy.md', 'docs/archive/legacy.md')], deletes: del('docs/untouched.md') }) })
+        expectPassed(m)
+      })
+    })
+
+    describe('F6：乾跑的 diff 附在 step summary', () => {
+      const summaryFile = () => path.join(dir, 'step-summary.md')
+      it('乾跑且有 GITHUB_STEP_SUMMARY → 附 diffstat 與 patch（fenced），PR 描述不含 patch', async () => {
+        const out = path.join(dir, 'body-out.md')
+        await run('full', { DOCS_REFRESH_DRY_RUN: '1', GITHUB_STEP_SUMMARY: summaryFile(), DOCS_REFRESH_BODY_OUT: out }, { writes: edit, stdout: agentOut() })
+        const t = fs.readFileSync(summaryFile(), 'utf8')
+        expect(t).toMatch(/README\.md \| \d+ /)
+        expect(t).toContain('diff --git a/README.md b/README.md')
+        expect(t).toContain('+new line')
+        expect(t).toMatch(/^`{4,}$/m)
+        expect(fs.readFileSync(out, 'utf8')).not.toContain('diff --git')
+      })
+
+      it('內容含連續反引號 → fence 比內容中最長的反引號連續段更長', async () => {
+        const evil = '# demo\n' + '`'.repeat(7) + 'js\nx\n' + '`'.repeat(7) + '\n'
+        await run('full', { DOCS_REFRESH_DRY_RUN: '1', GITHUB_STEP_SUMMARY: summaryFile() }, { writes: { 'README.md': evil }, stdout: agentOut() })
+        const t = fs.readFileSync(summaryFile(), 'utf8')
+        const fences = t.split('\n').filter((l) => /^`{8,}$/.test(l))
+        expect(fences.length).toBeGreaterThanOrEqual(2)
+        // 內容中的 7 連續反引號行（以 + 開頭的 diff 行）絕不會等於或長於 fence
+        for (const l of t.split('\n')) if (/^`+$/.test(l)) expect(l.length).toBeLessThanOrEqual(Math.max(...fences.map((f) => f.length)))
+      })
+
+      it('patch 超過 60000 字元 → 截斷並註明', async () => {
+        const lines = Array.from({ length: 1200 }, (_, i) => `line ${i} ${'w'.repeat(80)}`).join('\n') + '\n'
+        await run('full', { DOCS_REFRESH_DRY_RUN: '1', GITHUB_STEP_SUMMARY: summaryFile() }, { writes: { 'README.md': lines }, stdout: agentOut() })
+        const t = fs.readFileSync(summaryFile(), 'utf8')
+        expect(t).toContain('已截斷')
+        expect(t).not.toContain('line 1199')
+      })
+
+      it('非乾跑不附 patch；乾跑但沒設 GITHUB_STEP_SUMMARY 不報錯', async () => {
+        await run('full', { GITHUB_STEP_SUMMARY: summaryFile() }, { writes: edit, stdout: agentOut() })
+        expect(fs.readFileSync(summaryFile(), 'utf8')).not.toContain('diff --git')
+        sh(repo, 'switch', '-q', 'main')
+        sh(repo, 'branch', '-q', '-D', 'beacon/docs-refresh')
+        const r = await run('full', { DOCS_REFRESH_DRY_RUN: '1' }, { writes: edit, stdout: agentOut() })
+        expect(r.status).toBe(0)
+        expect(r.stdout).toContain('STATUS=ready')
+      })
+    })
+
+    describe('F8：看門狗不帶 GH_TOKEN 等環境變數', () => {
+      // 無法在不同平台可靠讀取他行程的環境（macOS ps 看不到），改以 PATH 上的 perl 包裝器記錄「看門狗」啟動時的環境
+      it('看門狗行程的環境只有白名單：無 GH_TOKEN、ACTIONS_ID_TOKEN_REQUEST_*；agent 仍拿到白名單', async () => {
+        const realPerl = execFileSync('sh', ['-c', 'command -v perl'], { encoding: 'utf8' }).trim()
+        fs.writeFileSync(
+          path.join(bin, 'perl'),
+          `#!/bin/bash\ncase "$*" in *WNOHANG*) env > ${JSON.stringify(path.join(rec, 'watchdog-env.txt'))} ;; esac\nexec ${JSON.stringify(realPerl)} "$@"\n`,
+          { mode: 0o755 },
+        )
+        const r = await run('full', {}, { stdout: agentOut() })
+        const penv = readRec('watchdog-env.txt')
+        expect(penv, '包裝器沒有抓到看門狗啟動，測試失效').toContain('DISABLE_AUTOUPDATER=1')
+        expect(penv).toContain('ANTHROPIC_FEDERATION_RULE_ID=fr_1')
+        expect(penv).not.toContain('ghs_SECRET')
+        expect(penv).not.toContain('GH_TOKEN')
+        expect(penv).not.toContain('REQ_TOKEN')
+        expect(penv).not.toContain('ACTIONS_ID_TOKEN')
+        expect(r.calls).toBe(1)
+        expect(r.env.ANTHROPIC_IDENTITY_TOKEN_FILE).toBeTruthy()
+      })
+    })
+
+    describe('F9：DOCS_REFRESH_EXCLUDE 的目錄式與 ./ 條目', () => {
+      it.each([['docs/private'], ['docs/private/'], ['./docs/private/']])('條目 %j 保護該目錄下的檔案', async (pat) => {
+        const r = await run('full', { DOCS_REFRESH_EXCLUDE: pat }, { writes: { 'docs/private/x.md': '# edited\n' }, stdout: agentOut() })
+        expectFailed(r, 'forbidden path')
+        expect(r.stdin).toContain('- docs/private/**')
+      })
+
+      it('條目 ./docs/untouched.md 去掉開頭 ./，仍保護該檔案', async () => {
+        const r = await run('full', { DOCS_REFRESH_EXCLUDE: './docs/untouched.md' }, { writes: { 'docs/untouched.md': '# edited\n' }, stdout: agentOut() })
+        expectFailed(r, 'forbidden path')
+        expect(r.stdin).toContain('- docs/untouched.md')
+        expect(r.stdin).not.toContain('- ./docs/untouched.md')
+      })
+
+      it('不存在的目錄式條目與無萬用字元的檔案條目不被改寫成 /**', async () => {
+        const r = await run('full', { DOCS_REFRESH_EXCLUDE: 'nonexistent docs/untouched.md' }, { stdout: agentOut() })
+        expect(r.stdin).toContain('- nonexistent\n')
+        expect(r.stdin).not.toContain('nonexistent/**')
+        expect(r.stdin).not.toContain('docs/untouched.md/**')
+      })
+    })
+
+    describe('F10：.git 快照失敗', () => {
+      const asRoot = typeof process.getuid === 'function' && process.getuid() === 0
+      it.skipIf(asRoot)('快照複製失敗（.git 內有無法讀取的檔案）→ failed，不呼叫模型，repo 回到原狀', async () => {
+        const f = path.join(repo, '.git', 'zz-unreadable')
+        fs.writeFileSync(f, 'x')
+        fs.chmodSync(f, 0o000)
+        try {
+          const r = await run('full', {}, { writes: { 'README.md': '# changed\n' }, stdout: agentOut() })
+          expect(r.calls).toBe(0)
+          expectFailed(r, 'snapshot')
+          expect(read('README.md')).toBe(RICH['README.md'])
+        } finally {
+          fs.chmodSync(f, 0o600)
+        }
+      })
     })
   })
 })
@@ -1389,7 +1631,7 @@ describe('docs-refresh 目標清單與 workflow', () => {
   })
 
   it('workflow 只有 schedule 與 workflow_dispatch 兩種觸發', () => {
-    const on = WF.slice(WF.indexOf('\non:\n') + 1, WF.indexOf('\npermissions:'))
+    const on = WF.slice(WF.indexOf('\non:\n') + 1, WF.indexOf('\njobs:'))
     const keys = on.split('\n').filter((l) => /^ {2}[a-z_]+:/.test(l)).map((l) => l.trim().replace(/:.*/, ''))
     expect(keys).toEqual(['schedule', 'workflow_dispatch'])
     expect(WF).not.toMatch(/^\s*(pull_request|pull_request_target|push)\s*:/m)
@@ -1438,11 +1680,48 @@ describe('docs-refresh 目標清單與 workflow', () => {
     expect(WF).toMatch(/private-key:\s*\$\{\{\s*secrets\.AI_FIX_APP_PRIVATE_KEY\s*\}\}/)
   })
 
-  it('權限為 contents: read 與 id-token: write，app token 限縮單一 repo', () => {
-    expect(WF).toMatch(/^permissions:\n {2}contents: read\n {2}id-token: write\n/m)
+  it('權限在 job 層級：targets 只有 contents: read；refresh 有 contents: read 與 id-token: write；頂層不宣告 permissions', () => {
+    expect(WF).not.toMatch(/^permissions:/m)
+    expect(jobBlock('targets')).toMatch(/^ {4}permissions:\n {6}contents: read\n/m)
+    expect(jobBlock('targets')).not.toContain('id-token')
+    expect(jobBlock('refresh')).toMatch(/^ {4}permissions:\n {6}contents: read\n {6}id-token: write\n/m)
     expect(WF).toMatch(/repositories:/)
     expect(WF).toMatch(/permission-contents:\s*write/)
     expect(WF).toMatch(/permission-pull-requests:\s*write/)
+  })
+
+  it('F1：以 DOCS_REFRESH_REPO 指定目標 repo，不覆寫 GITHUB_REPOSITORY', () => {
+    expect(WF).toMatch(/^\s+DOCS_REFRESH_REPO:\s*\$\{\{\s*matrix\.target\.repo\s*\}\}\s*$/m)
+    expect(WF.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')).not.toMatch(/^\s+GITHUB_REPOSITORY:/m)
+  })
+
+  it('F2：refresh 的兩個 checkout 都有 path，th-beacon 在 beacon、目標在 target-repo（同層）；腳本與心跳走對應路徑', () => {
+    const r = jobBlock('refresh')
+    expect(r).toMatch(/uses: actions\/checkout@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+path: beacon\n/)
+    expect(r).toMatch(/path: target-repo\n/)
+    expect(r).toContain('working-directory: target-repo')
+    expect(r).toContain('bash ../beacon/scripts/docs-refresh.sh')
+    expect(r).toContain('bash beacon/scripts/heartbeat-to-beacon.sh')
+    expect(r).not.toMatch(/bash \.\.\/scripts\//)
+    expect(r).not.toMatch(/bash scripts\/heartbeat/)
+    // 第一個（未帶 path）的根目錄 checkout 只允許存在於 targets job
+    expect(r.match(/uses: actions\/checkout@/g)).toHaveLength(2)
+  })
+
+  it('F7：目標 checkout 帶 ref: baseBranch', () => {
+    expect(jobBlock('refresh')).toMatch(/path: target-repo\n\s+ref: \$\{\{\s*matrix\.target\.baseBranch\s*\}\}/)
+  })
+
+  it('F11：workflow_dispatch 的 target 非空但沒有符合者 → targets job exit 1 並列出可用清單', () => {
+    const t = jobBlock('targets')
+    expect(t).toMatch(/\[ "\$count" = "0" \] && \[ -n "\$TARGET_FILTER" \]/)
+    expect(t).toContain('exit 1')
+    expect(t).toContain('.repo')
+  })
+
+  it('F11：排程註解以 UTC 日期說明每月一次的完整模式', () => {
+    expect(WF).toContain('UTC 日期 ≤ 7')
+    expect(WF).not.toContain('每月第一個週一')
   })
 
   it('心跳 step 不拿到 App 權杖', () => {

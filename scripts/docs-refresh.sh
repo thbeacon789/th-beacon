@@ -9,9 +9,13 @@
 # 必要 env：BASE_BRANCH（PR base，HEAD 必須在其上）、RUN_URL、GH_TOKEN（只給 gh／git 用，不傳給 agent）；
 #   除非 DOCS_REFRESH_LOCAL_AUTH=1，另需 ANTHROPIC_FEDERATION_RULE_ID／ANTHROPIC_ORGANIZATION_ID／ANTHROPIC_SERVICE_ACCOUNT_ID
 #   與 runner 的 ACTIONS_ID_TOKEN_REQUEST_URL／ACTIONS_ID_TOKEN_REQUEST_TOKEN（workflow 需 id-token: write）。
-# 選填 env：DOCS_REFRESH_REVIEWER、DOCS_REFRESH_EXCLUDE（空白分隔 glob，追加禁改清單）、DOCS_REFRESH_MODEL（claude-sonnet-5-5）、
+# 選填 env：DOCS_REFRESH_REVIEWER、DOCS_REFRESH_EXCLUDE（空白分隔 glob，追加禁改清單；
+#   開頭 ./ 會去掉、結尾 / 補成 /**、不含萬用字元且對應到已追蹤目錄者視為 <條目>/**）、DOCS_REFRESH_MODEL（claude-sonnet-5-5）、
 #   DOCS_REFRESH_MAX_BUDGET_USD（5）、DOCS_REFRESH_MAX_TURNS（80）、DOCS_REFRESH_AGENT_TIMEOUT_SEC（1500）、
 #   DOCS_REFRESH_WINDOW_DAYS（8）、DOCS_REFRESH_MAX_FILES（40）、DOCS_REFRESH_MAX_LINES（1500）、DOCS_REFRESH_MAX_REMOVALS（80）、
+#   DOCS_REFRESH_MAX_FILE_BYTES（524288，新增或修改的每個 .md 的位元組上限，超過即 failed）、
+#   DOCS_REFRESH_REPO（gh 的目標 repo，owner/name；未設時退回 GITHUB_REPOSITORY，再未設則用 origin。workflow 傳 DOCS_REFRESH_REPO，
+#     不覆寫 GITHUB_REPOSITORY——GitHub 的預設 GITHUB_* 變數不保證可覆寫。去重查詢前會印一行「docs-refresh: target repo …」）、
 #   DOCS_REFRESH_ARCHIVE_DIRS（空白分隔的封存目錄前綴，預設 docs/archive/）、DOCS_REFRESH_DRY_RUN、
 #   DOCS_REFRESH_APP_SLUG（commit 作者，預設 github-actions）、DOCS_REFRESH_APP_USER_ID（選填，組 noreply email）、
 #   DOCS_REFRESH_LOCAL_AUTH（=1 不走 WIF，改用本機已登入的 claude 憑證，僅供本機驗收，CI 不設）、
@@ -19,10 +23,12 @@
 #   DOCS_REFRESH_DRY_RUN：空字串、0、false、no（不分大小寫）視為關閉，其餘皆為開啟。乾跑只 commit 到本機分支，不 push、不開 PR。
 #
 # 結束狀態（stdout 結尾三行 STATUS=／COST_USD=／SUMMARY=）：pr_opened|no_change|skipped|failed（乾跑為 ready）。
-#   pr_opened 時 SUMMARY 為 PR 網址。有設 GITHUB_STEP_SUMMARY 時，另寫入狀態與費用（pr_opened／ready 再附 PR 描述全文）。
+#   pr_opened 時 SUMMARY 為 PR 網址。有設 GITHUB_STEP_SUMMARY 時，另寫入狀態與費用（pr_opened／ready 再附 PR 描述全文；
+#   乾跑另附 diffstat 與 patch，patch 超過 60000 字元截斷，只進 step summary、不進 PR 描述）。費用一律四捨五入到小數兩位。
 #   commit 之後（push、開 PR）失敗＝failed，並丟棄本機分支回到 BASE_BRANCH；已 push 的遠端分支保留，下次執行會 force push 覆蓋。
 # 一律 exit 0（參數或必要 env 錯誤為 exit 2）。
-# 跳過（skipped，不呼叫模型）：分支 beacon/docs-refresh 已有 open PR、查詢 PR 失敗、incremental 視窗內無 commit。
+# 跳過（skipped，不呼叫模型）：分支 beacon/docs-refresh 已有 open PR、incremental 視窗內無 commit。
+#   去重查詢（gh pr list）失敗、輸出空白或無法解析＝failed（不是 skipped）：持續性的認證錯誤不可顯示為綠燈。
 # 絕不使用 ANTHROPIC_API_KEY；GH_TOKEN 不傳給 agent。
 # 所有 git 指令一律走 g()（關掉 fsmonitor 與 hooks、隔絕全域設定）。相容 bash 3.2（macOS）與 bash 5。
 set -uo pipefail
@@ -74,6 +80,8 @@ WINDOW_DAYS="$(pos_or "${DOCS_REFRESH_WINDOW_DAYS:-}" 8)"
 MAX_FILES="$(pos_or "${DOCS_REFRESH_MAX_FILES:-}" 40)"
 MAX_LINES="$(pos_or "${DOCS_REFRESH_MAX_LINES:-}" 1500)"
 MAX_REMOVALS="$(pos_or "${DOCS_REFRESH_MAX_REMOVALS:-}" 80)"
+MAX_FILE_BYTES="$(pos_or "${DOCS_REFRESH_MAX_FILE_BYTES:-}" 524288)"
+TARGET_REPO="${DOCS_REFRESH_REPO:-${GITHUB_REPOSITORY:-}}"
 ARCHIVE_DIRS="${DOCS_REFRESH_ARCHIVE_DIRS:-docs/archive/}"
 APP_SLUG="${DOCS_REFRESH_APP_SLUG:-github-actions}"
 APP_USER_ID="${DOCS_REFRESH_APP_USER_ID:-}"
@@ -83,6 +91,7 @@ JWT_REFRESH_SEC="$(pos_or "${DOCS_REFRESH_JWT_REFRESH_SEC:-}" 240)"
 STATUS=""
 SUMMARY=""
 COST_USD=""
+DRY_DIFF_FILE="" # 乾跑時的 diffstat＋patch（markdown 片段；只寫進 step summary）
 PR_BODY_FILE="" # PR 描述檔（路徑；組好之後才有，terminal 寫 step summary 時使用）
 RESULT_JSON=""   # agent 結構化結果檔（路徑）
 CHANGED_FILES="" # 越界檢查通過後：已 staged 的變更清單項數（A／M／D／R 各算一項）
@@ -148,6 +157,7 @@ terminal() { # $1=STATUS $2=SUMMARY
         pr_opened|ready)
           if [ -n "$PR_BODY_FILE" ] && [ -f "$PR_BODY_FILE" ]; then printf '\n---\n\n'; cat "$PR_BODY_FILE"; fi ;;
       esac
+      if [ "$STATUS" = "ready" ] && [ -n "$DRY_DIFF_FILE" ] && [ -f "$DRY_DIFF_FILE" ]; then cat "$DRY_DIFF_FILE"; fi
     } >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || true
   fi
   echo "STATUS=$STATUS"
@@ -186,13 +196,15 @@ CUR_BRANCH="$(g symbolic-ref --short -q HEAD 2>/dev/null)" || CUR_BRANCH=""
 [ "$CUR_BRANCH" = "$BASE_BRANCH" ] || terminal failed "HEAD is not on $BASE_BRANCH"
 
 # ---------- 去重 ----------
-# 分支已有 open PR → 跳過（不呼叫模型）。查詢失敗或輸出無法解析時無從得知是否已有 PR，同樣跳過。
-OPEN_PRS="$(gh pr list ${GITHUB_REPOSITORY:+--repo "$GITHUB_REPOSITORY"} --head "$BRANCH" --state open --json number 2>/dev/null)" \
-  || terminal skipped "cannot list open PRs for $BRANCH"
+# 分支已有 open PR → 跳過（不呼叫模型）。查詢失敗、輸出空白或無法解析＝failed：無從得知是否已有 PR，
+# 且持續性的認證錯誤若算 skipped，心跳會永遠綠燈（與 ai-fix 不同，這裡沒有要保護的既有回報，所以不跳過）。
+echo "docs-refresh: target repo $(san "${TARGET_REPO:-(origin)}")"
+OPEN_PRS="$(gh pr list ${TARGET_REPO:+--repo "$TARGET_REPO"} --head "$BRANCH" --state open --json number 2>/dev/null)" \
+  || terminal failed "去重查詢失敗：cannot list open PRs for ${BRANCH}"
 OPEN_N="$(printf '%s' "$OPEN_PRS" | jq -r 'if type == "array" then length else error("not an array") end' 2>/dev/null)" || OPEN_N=""
 case "$OPEN_N" in
   0) ;;
-  ''|*[!0-9]*) terminal skipped "cannot parse open PR list for $BRANCH" ;;
+  ''|*[!0-9]*) terminal failed "去重查詢失敗：cannot parse open PR list for ${BRANCH}" ;;
   *) terminal skipped "open PR already exists for $BRANCH" ;;
 esac
 
@@ -252,6 +264,14 @@ EXCLUDE_FILE="$WORK/exclude.txt"
 : >"$EXCLUDE_FILE"
 set -f
 for pat in ${DOCS_REFRESH_EXCLUDE:-}; do
+  # 正規化：去掉開頭 ./；結尾 / 補成 /**；不含萬用字元且對應到已追蹤目錄者視為 <條目>/**（否則目錄式條目不保護任何檔案）
+  while [ "${pat#./}" != "$pat" ]; do pat="${pat#./}"; done
+  [ -n "$pat" ] || continue
+  case "$pat" in
+    */) pat="${pat}**" ;;
+    *[*?]*) ;;
+    *) if [ -n "$(g ls-files -- "$pat/" 2>/dev/null | head -n 1)" ]; then pat="$pat/**"; fi ;;
+  esac
   printf '%s\n' "$pat" >>"$DENY_FILE"
   printf '%s\n' "$pat" >>"$EXCLUDE_FILE"
 done
@@ -328,6 +348,7 @@ PROMPT="$WORK/prompt.txt"
   printf '\n### 修改量上限（超過任何一項，整次作廢）\n'
   printf -- '- 內容修改（新增與修改的檔案）：最多 %s 個檔案、合計最多 %s 行\n' "$MAX_FILES" "$MAX_LINES"
   printf -- '- 刪除與搬移（另計，不占上面兩項）：合計最多 %s 個檔案\n' "$MAX_REMOVALS"
+  printf -- '- 單一檔案大小：每個新增或修改的 .md 最多 %s 位元組\n' "$MAX_FILE_BYTES"
   printf '\n### 禁改清單（不分大小寫；含 / 的從 repo 根起算，不含 / 的比對任意深度的檔名）\n'
   sed 's/^/- /' "$DENY_FILE"
   printf '\n### 此專案額外禁改（DOCS_REFRESH_EXCLUDE）\n'
@@ -413,10 +434,15 @@ safe_rel() { # $1=路徑
 
 : >"$WORK/nested.new"
 : >"$WORK/ignored.new"
-mkdir -p "$SNAP"
-top_entries0 "$GITDIR" | while IFS= read -r -d '' p; do cp -RPp "$p" "$SNAP/${p##*/}"; done
-if [ -e "$GITDIR/objects/info" ]; then mkdir -p "$SNAP/objects"; cp -RPp "$GITDIR/objects/info" "$SNAP/objects/info"; fi
 HEAD_BEFORE="$(g rev-parse HEAD 2>/dev/null)" || { BRANCH_CREATED=""; terminal failed "cannot resolve HEAD"; }
+# 快照任何一步失敗就不能繼續：帶著不完整的快照呼叫 agent，之後就無法可靠還原 .git 設定
+snapshot_git_meta() {
+  mkdir -p "$SNAP" || return 1
+  top_entries0 "$GITDIR" | while IFS= read -r -d '' p; do cp -RPp "$p" "$SNAP/${p##*/}" || exit 1; done || return 1 # pipefail：子 shell 的 exit 1 會傳出來
+  if [ -e "$GITDIR/objects/info" ]; then
+    mkdir -p "$SNAP/objects" && cp -RPp "$GITDIR/objects/info" "$SNAP/objects/info" || return 1
+  fi
+}
 git_meta_manifest >"$WORK/meta.before"
 list_nested_git >"$WORK/nested.before"
 list_ignored >"$WORK/ignored.before"
@@ -443,15 +469,18 @@ bail() { # $1=STATUS $2=SUMMARY：丟棄改動後結束
   terminal "$1" "$2"
 }
 
+snapshot_git_meta || bail failed "cannot snapshot .git (snapshot copy failed)"
+
 # ---------- 呼叫 agent ----------
 ARGS=(-p --output-format json --setting-sources user
-  --permission-mode dontAsk
+  --permission-mode dontAsk --strict-mcp-config
   --tools "Read,Edit,Write,Glob,Grep"
   --allowedTools "Read,Glob,Grep,Edit(./**/*.md)"
   --disallowedTools "Edit(**/.git/**)" "Write(**/.git/**)" "Read(**/.git/**)"
   --settings '{"permissions":{"blockWritesOutsideWorkingDirectories":true,"blockReadsOutsideWorkingDirectories":true}}'
   --model "$MODEL" --max-budget-usd "$MAX_BUDGET" --max-turns "$MAX_TURNS"
   --json-schema "$SCHEMA")
+# --strict-mcp-config：目標 repo 可能追蹤 .mcp.json，不載入（CLI 2.1.325 的 --help 列有此旗標）。
 # 目標 repo 的 CLAUDE.md 是被稽核的對象：不以 --append-system-prompt-file 附上，agent 要看就自己 Read
 
 # env -i＋白名單：GH_TOKEN、BEACON_SECRET 等一律不傳入；絕不使用 ANTHROPIC_API_KEY（固定傳空字串）。
@@ -516,8 +545,10 @@ PL_EOF
 
 AGENT_OUT="$WORK/agent.out"
 AGENT_TIMEOUT_FLAG="$WORK/agent.timeout"
-perl -e "$WATCHDOG_PL" "$AGENT_TIMEOUT" "$AGENT_TIMEOUT_FLAG" \
-  env -i "${AGENT_ENV[@]}" claude "${ARGS[@]}" <"$PROMPT" >"$AGENT_OUT" 2>"$WORK/agent.err" &
+# 看門狗本身也在 env -i＋同一份白名單下啟動（agent 繼承它的環境）：其 /proc/<pid>/environ 不含 GH_TOKEN 與 OIDC request token
+# （OIDC 重取迴圈是另一個行程，需要 request token，不在此限）。perl 以白名單內的 PATH 找到 claude。
+env -i "${AGENT_ENV[@]}" perl -e "$WATCHDOG_PL" "$AGENT_TIMEOUT" "$AGENT_TIMEOUT_FLAG" \
+  claude "${ARGS[@]}" <"$PROMPT" >"$AGENT_OUT" 2>"$WORK/agent.err" &
 AGENT_PID=$!
 { wait "$AGENT_PID"; } 2>/dev/null
 AGENT_RC=$?
@@ -525,6 +556,8 @@ AGENT_PID="" # 看門狗已自行收掉 agent 行程群組
 stop_background
 [ -z "$AGENT_HOME" ] || rm -rf "$AGENT_HOME"
 COST_USD="$(jq -r '.total_cost_usd | if type == "number" then tostring else empty end' "$AGENT_OUT" 2>/dev/null)" || COST_USD=""
+# 費用一律四捨五入到小數兩位（避免 1.6736683999999997 這類浮點長尾）；沒有費用則維持空白
+if [ -n "$COST_USD" ]; then COST_USD="$(awk -v v="$COST_USD" 'BEGIN { printf "%.2f", v + 0 }' 2>/dev/null)" || COST_USD=""; fi
 
 # ---------- agent 後防護（先於任何 git 指令）----------
 VIOL=""
@@ -758,6 +791,15 @@ while IFS= read -r -d '' rec <&3; do
 done
 exec 3<&-
 [ -z "$BINARY" ] || bail failed "agent wrote binary content in .md file: $(clip 80 "$BINARY")"
+# 每個新增或修改的 .md（A／M／R<100）的 staged blob 大小（單行極長的檔案行數檢查擋不住）
+while IFS= read -r cf; do
+  [ -n "$cf" ] || continue
+  csz="$(g cat-file -s ":0:$cf" 2>/dev/null)" || bail failed "cannot read size of $(clip 80 "$cf")"
+  case "$csz" in ''|*[!0-9]*) bail failed "cannot read size of $(clip 80 "$cf")" ;; esac
+  if [ "$csz" -gt "$MAX_FILE_BYTES" ]; then
+    bail failed "file too large: $(clip 80 "$cf") ($csz bytes, max $MAX_FILE_BYTES)"
+  fi
+done <"$CONTENT_LIST"
 if [ "$CONTENT_FILES" -gt "$MAX_FILES" ] || [ "$LINE_COUNT" -gt "$MAX_LINES" ]; then
   bail failed "change too large: $CONTENT_FILES files (max $MAX_FILES), $LINE_COUNT lines (max $MAX_LINES)"
 fi
@@ -830,7 +872,7 @@ sub neut {
   $s =~ s/&/&amp;/g; $s =~ s/\@/\@\x{200B}/g; $s =~ s/</&lt;/g; $s =~ s/\|/&#124;/g;
   return $s;
 }
-sub cell { return neut(clip(oneline($_[0]), 300)) }
+sub cell { my $max = defined $_[1] ? $_[1] : 300; return neut(clip(oneline($_[0]), $max)) }
 # 路徑類欄位（檔名、依據）：行內程式碼。反引號先移除；| 換成全形避免切開表格；@ 與 < 後加零寬空格。
 sub code {
   my $s = clip(oneline($_[0]), 300);
@@ -868,17 +910,17 @@ push @o, '';
 
 push @o, '## 刪除', '';
 my ($de, $dex) = capped($d->{deletes});
-if (@$de) { push @o, '- ' . code($_->{file}) . '：' . cell($_->{reason}) for @$de; push @o, more($dex) } else { push @o, '無' }
+if (@$de) { push @o, '- ' . code($_->{file}) . '：' . cell($_->{reason}, 1000) for @$de; push @o, more($dex) } else { push @o, '無' }
 push @o, '';
 
 push @o, '## 歸檔', '';
 my ($mo, $mox) = capped($d->{moves});
-if (@$mo) { push @o, '- ' . code($_->{from}) . ' → ' . code($_->{to}) . '：' . cell($_->{reason}) for @$mo; push @o, more($mox) } else { push @o, '無' }
+if (@$mo) { push @o, '- ' . code($_->{from}) . ' → ' . code($_->{to}) . '：' . cell($_->{reason}, 1000) for @$mo; push @o, more($mox) } else { push @o, '無' }
 push @o, '';
 
 push @o, '## 需人工確認', '';
 my ($nh, $nhx) = capped($d->{needsHuman});
-if (@$nh) { push @o, '- ' . code($_->{file}) . '：' . cell($_->{question}) for @$nh; push @o, more($nhx) } else { push @o, '無' }
+if (@$nh) { push @o, '- ' . code($_->{file}) . '：' . cell($_->{question}, 1000) for @$nh; push @o, more($nhx) } else { push @o, '無' }
 push @o, '';
 
 push @o, '## 殘留引用', '';
@@ -939,7 +981,22 @@ if [ -n "$DRY_RUN" ]; then
   if [ -n "${DOCS_REFRESH_BODY_OUT:-}" ]; then
     cp "$PR_BODY_FILE" "$DOCS_REFRESH_BODY_OUT" 2>/dev/null || echo "docs-refresh: warning: cannot write DOCS_REFRESH_BODY_OUT"
   fi
-  terminal ready "乾跑：已 commit 到本機分支 $BRANCH（未 push、未開 PR），可用 git diff ${BASE_BRANCH}...${BRANCH} 檢視"
+  # 乾跑在 CI 上看不到本機分支：把 diffstat 與 patch 附到 step summary（不進 PR 描述）。
+  # fence 用四個以上反引號，且比內容中最長的反引號連續段更長，內容才無法關閉 fence。
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    DRY_DIFF_FILE="$WORK/dry-diff.md"
+    {
+      g show --stat --format= HEAD 2>/dev/null >"$WORK/dry.stat"
+      g show --format= HEAD 2>/dev/null | perl -CS -Mutf8 -0777 -pe 'my $m = 60000; if (length($_) > $m) { $_ = substr($_, 0, $m); $_ .= "\n…（patch 超過 $m 字元，已截斷）\n"; }' >"$WORK/dry.patch"
+      FENCE="$(cat "$WORK/dry.stat" "$WORK/dry.patch" | perl -0777 -ne 'my $n = 3; while (/(`+)/g) { $n = length($1) if length($1) > $n } print "`" x ($n + 1)')"
+      printf '\n---\n\n## 乾跑變更\n\n### diffstat\n\n%s\n' "$FENCE"
+      cat "$WORK/dry.stat"
+      printf '%s\n\n### patch\n\n%s diff\n' "$FENCE" "$FENCE"
+      cat "$WORK/dry.patch"
+      printf '\n%s\n' "$FENCE"
+    } >"$DRY_DIFF_FILE" 2>/dev/null || DRY_DIFF_FILE=""
+  fi
+  terminal ready "乾跑：已 commit 到本機分支 ${BRANCH}（未 push、未開 PR），可用 git diff ${BASE_BRANCH}...${BRANCH} 檢視"
 fi
 
 # ---------- push（強制推：覆蓋遠端殘留的同名舊分支；走到這裡代表該分支沒有 open PR）----------
@@ -952,7 +1009,7 @@ fi
 PR_OUT="$WORK/pr-create.out"
 # gh 也隔絕全域／系統 git 設定（它只需要 GH_TOKEN 與 repo 的 remote）
 gh_create() { # $@=額外旗標
-  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 gh pr create ${GITHUB_REPOSITORY:+--repo "$GITHUB_REPOSITORY"} \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 gh pr create ${TARGET_REPO:+--repo "$TARGET_REPO"} \
     --base "$BASE_BRANCH" --head "$BRANCH" --title "$PR_TITLE" --body-file "$PR_BODY_FILE" "$@" >"$PR_OUT" 2>"$WORK/pr-create.err"
 }
 pr_url_from() { # stdin → 最後一個符合白名單的網址
@@ -969,7 +1026,7 @@ if [ -n "$CREATED" ]; then
   PR_URL="$(pr_url_from <"$PR_OUT")"
 else
   # 第一次可能其實已建好 PR、只是指派 reviewer 失敗。只認「本次推送的 commit、同 repo、base 相符」的 open PR。
-  PR_URL="$(gh pr list ${GITHUB_REPOSITORY:+--repo "$GITHUB_REPOSITORY"} --head "$BRANCH" --state open --json url,headRefOid,baseRefName,isCrossRepository 2>/dev/null \
+  PR_URL="$(gh pr list ${TARGET_REPO:+--repo "$TARGET_REPO"} --head "$BRANCH" --state open --json url,headRefOid,baseRefName,isCrossRepository 2>/dev/null \
     | jq -r --arg sha "$(g rev-parse HEAD 2>/dev/null)" --arg base "$BASE_BRANCH" \
       '[.[] | select(.headRefOid == $sha and .baseRefName == $base and (.isCrossRepository | not)) | .url][0] // empty' 2>/dev/null \
     | pr_url_from)"
