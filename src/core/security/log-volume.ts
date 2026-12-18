@@ -72,7 +72,7 @@ export function evaluateLogVolume(
     evaluatedSources.push(src.source)
     const baseline = median(peaks)
     const anomalous = hourly.filter(
-      (h) => h.count > baseline * LOG_SPIKE_RATIO && h.count - baseline >= LOG_SPIKE_MIN_EXCESS,
+      (h) => h.count > baseline * LOG_SPIKE_RATIO && h.count - baseline >= LOG_SPIKE_MIN_EXCESS[kind],
     )
     logVolume.push({ ...src, hourly, anomalousHours: anomalous.map((h) => h.hour) })
     if (anomalous.length === 0) continue

@@ -1,7 +1,10 @@
 // 資安監控的數值常數（集中於此，不在他處寫死）
 export const LOG_SPIKE_RATIO = 5
-// 計的是行數而非事件數：一次帶 stack trace 的錯誤可印數十行，門檻過低會讓十幾次錯誤就被判成暴增
-export const LOG_SPIKE_MIN_EXCESS = 2000
+// 暴增除了倍數，還要比基準多出至少這麼多筆；依掃描種類分開，因為兩者的「一筆」意義不同。
+// vm：計的是 log 行數而非事件數，一次帶 stack trace 的錯誤可印數十行，門檻過低會讓十幾次錯誤就被判成暴增。
+// hosted：來源（Railway HTTP log、Supabase auth log）一筆就是一個請求或事件，沒有多行放大；
+// 沿用 2000 會讓平常每小時幾十筆的小服務要暴增上百倍才被標記。
+export const LOG_SPIKE_MIN_EXCESS = { vm: 2000, hosted: 500 } as const
 export const LOG_BASELINE_MIN_SCANS = 3
 export const BASELINE_WINDOW_DAYS = 7
 export const CERT_WARN_DAYS = 30

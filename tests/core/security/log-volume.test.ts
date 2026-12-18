@@ -29,6 +29,23 @@ describe('evaluateLogVolume', () => {
     expect(h.check.status).toBe('bad')
     expect(h).toEqual(v)
   })
+  it('hosted 來源一行一事件，最低多出筆數為 500：小服務的中等暴增也會被標記', () => {
+    // 基準 20、當下 600：超過 5 倍且多 580 筆；vm 門檻 2000 下不算異常
+    const hist = [0, 1, 2].map(() => [src('api-http', [20])])
+    const cur = [src('api-http', [600])]
+    expect(evaluateLogVolume('hosted', cur, hist).check).toEqual({ status: 'bad', summary: '暴增 30 倍' })
+    expect(evaluateLogVolume('vm', cur, hist).check).toEqual({ status: 'ok', summary: '正常' })
+  })
+  it('hosted 超過 5 倍但未多 500 筆不算異常', () => {
+    const hist = [0, 1, 2].map(() => [src('api-http', [20])])
+    expect(evaluateLogVolume('hosted', [src('api-http', [519])], hist).check.status).toBe('ok')
+    expect(evaluateLogVolume('hosted', [src('api-http', [520])], hist).check.status).toBe('bad')
+  })
+  it('hosted 每日晚間尖峰（基準約 5000）不算異常', () => {
+    const hist = [0, 1, 2].map(() => [src('api-http', [300, 300, 5200, 6400, 5800])])
+    const r = evaluateLogVolume('hosted', [src('api-http', [300, 300, 5600, 6600, 6000])], hist)
+    expect(r.check).toEqual({ status: 'ok', summary: '正常' })
+  })
   it('current 為 undefined 或空陣列回 na', () => {
     expect(evaluateLogVolume('vm', undefined, []).check.status).toBe('na')
     expect(evaluateLogVolume('vm', [], []).logVolume).toEqual([])
