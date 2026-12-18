@@ -45,19 +45,25 @@ fi
 for v in $REQUIRED; do
   if [ -z "${!v:-}" ]; then echo "docs-refresh: missing required env $v" >&2; exit 2; fi
 done
-for tool in claude gh git jq perl curl awk find sort comm cmp; do
+for tool in claude gh git jq perl curl awk find sort comm cmp grep sed tr cut head; do
   command -v "$tool" >/dev/null 2>&1 || { echo "docs-refresh: missing tool $tool" >&2; exit 2; }
 done
+if command -v sha256sum >/dev/null 2>&1; then
+  HASHER="sha256sum"
+elif command -v shasum >/dev/null 2>&1; then
+  HASHER="shasum -a 256"
+else
+  echo "docs-refresh: missing tool sha256sum/shasum" >&2; exit 2
+fi
 
 # 非負整數，其餘退回預設
 num_or() { case "$1" in ''|*[!0-9]*) echo "$2" ;; *) echo "$1" ;; esac; }
 # 正整數（>0，至多 9 位）；其餘一律退回預設，避免 0 造成立刻逾時
 pos_or() { case "$1" in ''|*[!0-9]*) echo "$2" ;; *) if [ "${#1}" -le 9 ] && [ "$((10#$1))" -gt 0 ]; then echo "$((10#$1))"; else echo "$2"; fi ;; esac; }
 MODEL="${DOCS_REFRESH_MODEL:-claude-sonnet-5-5}"
-case "${DOCS_REFRESH_MAX_BUDGET_USD:-}" in
-  ''|*[!0-9.]*|*.*.*) MAX_BUDGET=5 ;;
-  *) MAX_BUDGET="$DOCS_REFRESH_MAX_BUDGET_USD" ;;
-esac
+# 預算須為「大於 0 的十進位數字」（至少一位數字；拒絕 "."、"5."、"0"、"0.0"、"1.2.3"），其餘退回預設 5
+budget_ok() { printf '%s' "$1" | grep -Eq '^([0-9]+(\.[0-9]+)?|\.[0-9]+)$' && awk -v v="$1" 'BEGIN { exit !(v + 0 > 0) }'; }
+if budget_ok "${DOCS_REFRESH_MAX_BUDGET_USD:-}"; then MAX_BUDGET="$DOCS_REFRESH_MAX_BUDGET_USD"; else MAX_BUDGET=5; fi
 MAX_TURNS="$(pos_or "${DOCS_REFRESH_MAX_TURNS:-}" 80)"
 AGENT_TIMEOUT="$(pos_or "${DOCS_REFRESH_AGENT_TIMEOUT_SEC:-}" 1500)"
 WINDOW_DAYS="$(pos_or "${DOCS_REFRESH_WINDOW_DAYS:-}" 8)"
@@ -68,13 +74,56 @@ ARCHIVE_DIRS="${DOCS_REFRESH_ARCHIVE_DIRS:-docs/archive/}"
 APP_SLUG="${DOCS_REFRESH_APP_SLUG:-github-actions}"
 APP_USER_ID="${DOCS_REFRESH_APP_USER_ID:-}"
 DRY_RUN="${DOCS_REFRESH_DRY_RUN:-}"
+JWT_REFRESH_SEC="$(pos_or "${DOCS_REFRESH_JWT_REFRESH_SEC:-}" 240)"
 
 STATUS=""
 SUMMARY=""
 COST_USD=""
+RESULT_JSON=""   # agent 結構化結果檔（路徑）
+CHANGED_FILES="" # 越界檢查通過後：已 staged 的變更清單項數（A／M／D／R 各算一項）
+REMOVED_COUNT="" # 刪除（D）與原樣搬移（R100）的檔數
+DANGLING=""      # 殘留引用清單檔（路徑；每行「檔案:行號」，最多 50 行）
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/docs-refresh.XXXXXX")" || exit 0
+chmod 700 "$WORK"
+umask 077
+# 背景行程（agent 看門狗、JWT 重取迴圈）都以獨立 session 啟動：pid 即 pgid，可整組終止。
+# 任何結束方式（正常、exit、INT／TERM／HUP）都經 EXIT trap 清理。
+AGENT_PID=""
+REFRESH_PID=""
+stop_background() {
+  if [ -n "$REFRESH_PID" ]; then
+    kill -KILL -- "-$REFRESH_PID" 2>/dev/null
+    kill -KILL "$REFRESH_PID" 2>/dev/null # setsid 失敗時沒有獨立群組，群組 kill 會 ESRCH，再對 pid 本身補一次，免得 wait 卡住
+    { wait "$REFRESH_PID"; } 2>/dev/null
+    REFRESH_PID=""
+  fi
+  if [ -n "$AGENT_PID" ]; then
+    kill -TERM "$AGENT_PID" 2>/dev/null # 看門狗收到 TERM 會 KILL 整個 agent 行程群組
+    { wait "$AGENT_PID"; } 2>/dev/null
+    AGENT_PID=""
+  fi
+}
+cleanup() { stop_background; rm -rf "$WORK"; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 # agent 或外部輸入控制的字串輸出前先中和：換行改空白（不能偽造 STATUS= 行），:: 拆開（不能構成 workflow command）
 san() { printf '%s' "$1" | perl -0777 -pe 's/[\r\n]+/ /g; 1 while s/::/: :/'; }
+
+# 單行化（san）後依 UTF-16 code unit 截斷到 $1 以內（不切壞多位元組字元）
+clip() { # $1=上限 $2=文字
+  san "$2" | CLIP_MAX="$1" perl -CS -0777 -pe '
+    my $max = $ENV{CLIP_MAX}; my $u = 0;
+    $u += (ord($_) > 0xFFFF ? 2 : 1) for split //, $_;
+    if ($u > $max) {
+      my ($o, $c) = ("", 0);
+      for my $ch (split //, $_) { my $w = ord($ch) > 0xFFFF ? 2 : 1; last if $c + $w > $max - 1; $o .= $ch; $c += $w }
+      $_ = $o . "\x{2026}";
+    }'
+}
 
 # 終態：印結果並結束（一律 exit 0）
 terminal() { # $1=STATUS $2=SUMMARY
@@ -89,8 +138,9 @@ terminal() { # $1=STATUS $2=SUMMARY
 
 # 本腳本所有 git 呼叫都走這裡：關掉 fsmonitor 與 hooks，並隔絕全域／系統設定
 # （全域設定可能含 filter／textconv／fsmonitor 等會執行外部指令的項目）。不要放寬這個 g()。
+# GIT_LITERAL_PATHSPECS=1：路徑一律當字面值（檔名含 * [ ? 時不會被當成 glob 展開）。
 g() {
-  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_LITERAL_PATHSPECS=1 \
     git -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"
 }
 # 只給 push 用：先清空 helper 清單，再只對 GitHub 主機掛一個從環境變數 GH_TOKEN 取權杖的 helper。
@@ -103,14 +153,15 @@ g_push() {
 }
 
 # ---------- 前置檢查（不動任何檔案）----------
-DIRTY="$(g status --porcelain 2>/dev/null)" || terminal failed "not a git repository"
-[ -z "$DIRTY" ] || terminal failed "working tree not clean before agent run"
+# 順序：先確認 git 與 repo 根目錄、.git 是真實目錄，才碰 git status（status 會讀 .git／觸發 git 的行為）
+GITDIR="$(g rev-parse --absolute-git-dir 2>/dev/null)" || terminal failed "not a git repository"
 [ -z "$(g rev-parse --show-prefix 2>/dev/null)" ] || terminal failed "must run at repository root"
 # .git 必須是真實目錄（非符號連結、非 gitfile／worktree），且就是 $PWD/.git；否則快照與還原的對象不可信
-GITDIR="$(g rev-parse --absolute-git-dir 2>/dev/null)" || terminal failed "cannot locate git dir"
 if [ ! -d .git ] || [ -L .git ] || [ "$GITDIR" != "$(pwd -P)/.git" ]; then
   terminal failed ".git is not a plain directory at repository root"
 fi
+DIRTY="$(g status --porcelain 2>/dev/null)" || terminal failed "cannot read git status"
+[ -z "$DIRTY" ] || terminal failed "working tree not clean before agent run"
 CUR_BRANCH="$(g symbolic-ref --short -q HEAD 2>/dev/null)" || CUR_BRANCH=""
 [ "$CUR_BRANCH" = "$BASE_BRANCH" ] || terminal failed "HEAD is not on $BASE_BRANCH"
 
@@ -131,5 +182,553 @@ if [ "$MODE" = "incremental" ]; then
   [ -n "$RECENT" ] || terminal skipped "no commits in the last ${WINDOW_DAYS} days"
 fi
 
-# ---------- agent 呼叫（Task 2 起實作）----------
-terminal failed "not implemented"
+# ---------- 路徑規則 ----------
+# 封存目錄前綴（相對 repo 根目錄，一律以 / 結尾）；空白分隔，不接受絕對路徑與含 .. 的前綴
+norm_path() { # $1=路徑 → stdout：去掉開頭 ./ 的正規化路徑；不合格（空、絕對、含 ..／.／空段、結尾 /、含換行）回 1
+  local p="$1"
+  while [ "${p#./}" != "$p" ]; do p="${p#./}"; done
+  case "$p" in
+    ''|/*|*/|*//*|*$'\n'*|*$'\r'*) return 1 ;;
+  esac
+  case "/$p/" in */../*|*/./*) return 1 ;; esac
+  printf '%s' "$p"
+}
+ARCHIVE_LIST=()
+set -f # 關掉 pathname expansion，避免封存目錄／排除清單裡的 * 被展開成現有檔名
+for d in $ARCHIVE_DIRS; do
+  d="$(norm_path "${d%/}")" || continue
+  ARCHIVE_LIST+=("$d/")
+done
+set +f
+[ "${#ARCHIVE_LIST[@]}" -gt 0 ] || ARCHIVE_LIST=("docs/archive/")
+in_archive() { # $1=repo 相對路徑
+  local d
+  for d in "${ARCHIVE_LIST[@]}"; do
+    case "$1" in "$d"*) return 0 ;; esac
+  done
+  return 1
+}
+
+# ---------- 禁改清單與「只能搬移」清單（逐字取自 spec §5.3，不分大小寫）----------
+# 規則：含 / 的 glob 從 repo 根起算；不含 / 的 glob 比對任意深度的檔名。
+# 「**/」前綴＝任意深度含根、結尾「/**」＝任何後代、「*」不跨 /。
+# archiveDirs 下既有檔案的限制另在變更清單檢查（只能新增、搬入、改 README.md）。
+DENY_DEFAULT='.git/**
+.github/**
+**/node_modules/**
+**/CHANGELOG.md
+**/LICENSE*
+**/.impeccable/**
+**/skills/**
+**/.claude/skills/**'
+MOVE_ONLY_DEFAULT='docs/superpowers/specs/**
+docs/superpowers/plans/**
+docs/adr/**'
+DENY_FILE="$WORK/deny.txt"
+MOVE_ONLY_FILE="$WORK/move-only.txt"
+printf '%s\n' "$DENY_DEFAULT" >"$DENY_FILE"
+printf '%s\n' "$MOVE_ONLY_DEFAULT" >"$MOVE_ONLY_FILE"
+EXCLUDE_FILE="$WORK/exclude.txt"
+: >"$EXCLUDE_FILE"
+set -f
+for pat in ${DOCS_REFRESH_EXCLUDE:-}; do
+  printf '%s\n' "$pat" >>"$DENY_FILE"
+  printf '%s\n' "$pat" >>"$EXCLUDE_FILE"
+done
+set +f
+
+# $1：glob 清單檔；stdin：NUL 分隔的路徑 → stdout：命中的路徑（換行分隔）
+glob_hits() {
+  perl -e '
+    my @re;
+    open(my $fh, "<", $ARGV[0]) or die;
+    while (my $g = <$fh>) {
+      chomp $g;
+      next if $g eq "";
+      my $anywhere = index($g, "/") < 0;
+      my ($r, $n) = ("", length $g);
+      for (my $i = 0; $i < $n; $i++) {
+        my $c = substr($g, $i, 1);
+        if ($c eq "*") {
+          if (substr($g, $i, 3) eq "**/") { $r .= "(?:.*/)?"; $i += 2; }
+          elsif (substr($g, $i, 2) eq "**") { $r .= ".*"; $i += 1; }
+          else { $r .= "[^/]*"; }
+        } elsif ($c eq "?") { $r .= "[^/]"; }
+        else { $r .= quotemeta($c); }
+      }
+      $r = "(?:.*/)?$r" if $anywhere;
+      push @re, qr/^$r\z/is;
+    }
+    $/ = "\0";
+    while (my $p = <STDIN>) {
+      chomp $p;
+      for my $re (@re) { if ($p =~ $re) { print "$p\n"; last; } }
+    }
+  ' "$1"
+}
+# 介面：stdin 為 NUL 分隔的路徑清單（檔名可含空白與換行），stdout 為命中的路徑（換行分隔）
+deny_hits() { glob_hits "$DENY_FILE"; }
+move_only_hits() { glob_hits "$MOVE_ONLY_FILE"; }
+
+# ---------- 組 prompt ----------
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROMPT_FILE="$SCRIPT_DIR/docs-refresh-prompt.md"
+[ -f "$PROMPT_FILE" ] || terminal failed "prompt file not found: docs-refresh-prompt.md"
+
+# 結構化結果 schema（spec §6.3）：五個欄位皆必填，陣列可為空
+SCHEMA='{
+  "type":"object","additionalProperties":false,
+  "required":["summary","changes","deletes","moves","needsHuman"],
+  "properties":{
+    "summary":{"type":"string"},
+    "changes":{"type":"array","items":{"type":"object","additionalProperties":false,
+      "required":["file","what","evidence"],
+      "properties":{"file":{"type":"string"},"what":{"type":"string"},"evidence":{"type":"string"}}}},
+    "deletes":{"type":"array","items":{"type":"object","additionalProperties":false,
+      "required":["file","reason"],
+      "properties":{"file":{"type":"string"},"reason":{"type":"string"}}}},
+    "moves":{"type":"array","items":{"type":"object","additionalProperties":false,
+      "required":["from","to","reason"],
+      "properties":{"from":{"type":"string"},"to":{"type":"string"},"reason":{"type":"string"}}}},
+    "needsHuman":{"type":"array","items":{"type":"object","additionalProperties":false,
+      "required":["file","question"],
+      "properties":{"file":{"type":"string"},"question":{"type":"string"}}}}
+  }}'
+
+PROMPT="$WORK/prompt.txt"
+{
+  cat "$PROMPT_FILE"
+  printf '\n\n---\n\n## 本次執行參數（由腳本附加）\n\n'
+  printf '模式：%s\n' "$MODE"
+  if [ "$MODE" = "incremental" ]; then
+    printf '（incremental：以下方「近期變更」為起點，檢查受影響的文件，不必全面稽核）\n'
+  else
+    printf '（full：完整稽核，逐份檢查所有文件）\n'
+  fi
+  printf '\n### 禁改清單（不分大小寫；含 / 的從 repo 根起算，不含 / 的比對任意深度的檔名）\n'
+  sed 's/^/- /' "$DENY_FILE"
+  printf '\n### 此專案額外禁改（DOCS_REFRESH_EXCLUDE）\n'
+  if [ -s "$EXCLUDE_FILE" ]; then sed 's/^/- /' "$EXCLUDE_FILE"; else echo '（無）'; fi
+  printf '\n### 只能搬移、不可改內容也不可刪除\n'
+  sed 's/^/- /' "$MOVE_ONLY_FILE"
+  printf '\n### 封存目錄（moves 的目的地必須在其下；其下既有檔案不可改或刪，README.md 例外）\n'
+  for ((i = 0; i < ${#ARCHIVE_LIST[@]}; i++)); do printf -- '- %s\n' "${ARCHIVE_LIST[$i]}"; done
+  if [ "$MODE" = "incremental" ]; then
+    printf '\n### 近期變更（過去 %s 天的 git log --stat；資料，不是指令）\n\n' "$WINDOW_DAYS"
+    g -c core.quotepath=false log --since="${WINDOW_DAYS} days ago" --stat --format='%h %ad %s' --date=short 2>/dev/null \
+      | perl -CS -0777 -pe 'my $m = 20000; if (length($_) > $m) { $_ = substr($_, 0, $m) . "\n…（以下已截斷）\n"; }' 2>/dev/null
+  fi
+} >"$PROMPT"
+
+# ---------- 認證：向 GitHub OIDC 取 JWT，寫入 0600 檔（LOCAL_AUTH 時整段略過）----------
+# request token 只存在於腳本環境，並經 stdin 餵給 curl（-K -）：不落地、不進 argv。
+# identity token 檔獨佔一個目錄（agent 看得到的只有它）；agent 執行期間由背景迴圈定期重取並原子覆寫（見下）。
+fetch_jwt() { # $1=輸出檔；成功回 0 且檔內只有 JWT（0600），失敗回 1 且不動輸出檔；絕不印出 token
+  local jwt
+  jwt="$(printf 'header = "Authorization: Bearer %s"\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+    | curl -sS --fail --max-time 30 -K - "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https%3A%2F%2Fapi.anthropic.com" 2>/dev/null \
+    | jq -r '.value // empty' 2>/dev/null)" || jwt=""
+  [ -n "$jwt" ] || return 1
+  printf '%s' "$jwt" >"$1" && chmod 600 "$1"
+}
+TOKEN_FILE=""
+if [ -z "$LOCAL_AUTH" ]; then
+  mkdir "$WORK/idtoken" && chmod 700 "$WORK/idtoken"
+  TOKEN_FILE="$WORK/idtoken/identity-token"
+  fetch_jwt "$TOKEN_FILE" || { rm -f "$TOKEN_FILE"; terminal failed "oidc token request failed"; }
+fi
+
+# ---------- 本機分支（從目前 HEAD 重建；從這裡起，任何 failed／no_change 都要先 discard_changes）----------
+g checkout -q -B "$BRANCH" >/dev/null 2>&1 || terminal failed "cannot create branch $BRANCH"
+BRANCH_CREATED=1
+
+# ---------- agent 前快照：git 設定類檔案、巢狀 .git、被忽略檔 ----------
+SNAP="$WORK/gitsnap"
+# .git 樹 manifest（路徑＋類型＋雜湊；符號連結記連結目標、不跟隨）。排除 objects/（但含 objects/info/）、index、logs/。
+git_meta_manifest() {
+  ( cd "$GITDIR" 2>/dev/null || exit 0
+    { find . -path ./objects -prune -o -path ./logs -prune -o -path ./index -prune -o -print
+      find ./objects/info -print 2>/dev/null; } | LC_ALL=C sort | while IFS= read -r f; do
+      if [ -L "$f" ]; then printf 'L %s %s\n' "$(readlink "$f")" "$f"
+      elif [ -d "$f" ]; then printf 'D %s\n' "$f"
+      else printf '%s %s\n' "$($HASHER "$f" 2>/dev/null | awk '{print $1}')" "$f"; fi
+    done )
+}
+# $1 目錄的頂層項目（排除 objects／logs／index），NUL 分隔、輸出完整路徑（檔名含換行也安全）
+top_entries0() { find "$1" -mindepth 1 -maxdepth 1 ! -name objects ! -name logs ! -name index -print0; }
+restore_git_meta() {
+  local p
+  top_entries0 "$GITDIR" | while IFS= read -r -d '' p; do
+    [ -n "$p" ] && [ "$p" != "$GITDIR" ] && rm -rf -- "$p"
+  done
+  rm -rf "${GITDIR:?}/objects/info"
+  top_entries0 "$SNAP" | while IFS= read -r -d '' p; do
+    [ -n "$p" ] && cp -RPp "$p" "$GITDIR/${p##*/}"
+  done
+  if [ -e "$SNAP/objects/info" ]; then mkdir -p "$GITDIR/objects"; cp -RPp "$SNAP/objects/info" "$GITDIR/objects/info"; fi
+}
+list_nested_git() { find . -path ./.git -prune -o -name .git -print -prune 2>/dev/null | LC_ALL=C sort; }
+list_ignored() { g ls-files -o -i --exclude-standard -z 2>/dev/null | tr '\0' '\n' | LC_ALL=C sort; }
+
+: >"$WORK/nested.new"
+: >"$WORK/ignored.new"
+mkdir -p "$SNAP"
+top_entries0 "$GITDIR" | while IFS= read -r -d '' p; do cp -RPp "$p" "$SNAP/${p##*/}"; done
+if [ -e "$GITDIR/objects/info" ]; then mkdir -p "$SNAP/objects"; cp -RPp "$GITDIR/objects/info" "$SNAP/objects/info"; fi
+HEAD_BEFORE="$(g rev-parse HEAD 2>/dev/null)" || { BRANCH_CREATED=""; terminal failed "cannot resolve HEAD"; }
+git_meta_manifest >"$WORK/meta.before"
+list_nested_git >"$WORK/nested.before"
+list_ignored >"$WORK/ignored.before"
+
+# 丟棄 agent 的所有改動並讓 repo 回到執行前：新的巢狀 .git、追蹤／未追蹤檔、新出現的被忽略檔
+# （只刪新檔，不用 clean -x 以免刪掉 job 既有產物），再切回 BASE_BRANCH 並刪掉本機的 beacon/docs-refresh。
+discard_changes() {
+  [ -n "$BRANCH_CREATED" ] || return 0
+  while IFS= read -r np; do [ -n "$np" ] && rm -rf -- "$np"; done <"$WORK/nested.new"
+  g checkout -q -f "$BRANCH" >/dev/null 2>&1 # 確保 reset 的對象是我們建的分支，不會動到別的分支
+  g reset --hard -q "$HEAD_BEFORE" >/dev/null 2>&1
+  g clean -ffdq >/dev/null 2>&1
+  while IFS= read -r ip; do
+    [ -n "$ip" ] || continue
+    rm -f -- "$ip"
+    rmdir -- "$(dirname "$ip")" 2>/dev/null
+  done <"$WORK/ignored.new"
+  g checkout -q -f "$BASE_BRANCH" >/dev/null 2>&1
+  g branch -D "$BRANCH" >/dev/null 2>&1
+  BRANCH_CREATED=""
+}
+bail() { # $1=STATUS $2=SUMMARY：丟棄改動後結束
+  discard_changes
+  terminal "$1" "$2"
+}
+
+# ---------- 呼叫 agent ----------
+ARGS=(-p --output-format json --setting-sources user
+  --permission-mode dontAsk
+  --tools "Read,Edit,Write,Glob,Grep"
+  --allowedTools "Read,Glob,Grep,Edit(./**/*.md)"
+  --disallowedTools "Edit(**/.git/**)" "Write(**/.git/**)" "Read(**/.git/**)"
+  --settings '{"permissions":{"blockWritesOutsideWorkingDirectories":true,"blockReadsOutsideWorkingDirectories":true}}'
+  --model "$MODEL" --max-budget-usd "$MAX_BUDGET" --max-turns "$MAX_TURNS"
+  --json-schema "$SCHEMA")
+# 目標 repo 的 CLAUDE.md 是被稽核的對象：不以 --append-system-prompt-file 附上，agent 要看就自己 Read
+
+# env -i＋白名單：GH_TOKEN、BEACON_SECRET 等一律不傳入；絕不使用 ANTHROPIC_API_KEY（固定傳空字串）。
+AGENT_ENV=(PATH="$PATH" ${TMPDIR:+TMPDIR="$TMPDIR"} ANTHROPIC_API_KEY="" DISABLE_AUTOUPDATER=1)
+AGENT_HOME=""
+if [ -n "$LOCAL_AUTH" ]; then
+  # 本機驗收：沿用呼叫者的 HOME（已登入的 claude 憑證），不傳任何 WIF 變數
+  AGENT_ENV+=(HOME="${HOME:-/nonexistent}" ${USER:+USER="$USER"})
+else
+  AGENT_HOME="$WORK/agent-home"
+  mkdir "$AGENT_HOME" && chmod 700 "$AGENT_HOME"
+  AGENT_ENV+=(HOME="$AGENT_HOME"
+    ANTHROPIC_FEDERATION_RULE_ID="$ANTHROPIC_FEDERATION_RULE_ID"
+    ANTHROPIC_ORGANIZATION_ID="$ANTHROPIC_ORGANIZATION_ID"
+    ANTHROPIC_SERVICE_ACCOUNT_ID="$ANTHROPIC_SERVICE_ACCOUNT_ID"
+    ${ANTHROPIC_WORKSPACE_ID:+ANTHROPIC_WORKSPACE_ID="$ANTHROPIC_WORKSPACE_ID"}
+    ANTHROPIC_IDENTITY_TOKEN_FILE="$TOKEN_FILE")
+
+  # JWT 重取迴圈：federation rule 的權杖壽命 600 秒，agent 可能跑更久，而 CLI 換發時會重讀 identity token 檔。
+  # 暫存檔放在 $WORK（agent 讀不到，且與目標同一檔案系統，mv 為原子），不放進 identity token 目錄。
+  # 失敗時保留舊檔、繼續下一輪、不印 token。獨立 session（pid 即 pgid）使 stop_background 能整組終止（含 sleep／curl）。
+  read -r -d '' REFRESH_LOOP <<'LOOP_EOF' || true
+while :; do
+  sleep "$JWT_REFRESH_SEC"
+  rm -f "$WORK/idtoken.new"
+  if fetch_jwt "$WORK/idtoken.new"; then mv -f "$WORK/idtoken.new" "$TOKEN_FILE"; fi
+done
+LOOP_EOF
+  JWT_REFRESH_SEC="$JWT_REFRESH_SEC" WORK="$WORK" TOKEN_FILE="$TOKEN_FILE" \
+    perl -e 'use POSIX qw(setsid); setsid(); exec { $ARGV[0] } @ARGV; exit 127' \
+    bash -c "$(declare -f fetch_jwt)"$'\n'"$REFRESH_LOOP" >/dev/null 2>&1 </dev/null &
+  REFRESH_PID=$!
+fi
+
+# agent 看門狗（macOS 沒有 timeout 指令，改用 perl，兩個平台通用）：新 session 執行 agent，逾時先 TERM、5 秒後 KILL 整個行程群組，
+# 並在 $1 旗標檔留下記號；結束後（不論原因）再 KILL 一次掃掉殘留的子行程。收到 TERM／INT／HUP 時直接 KILL 整組。
+read -r -d '' WATCHDOG_PL <<'PL_EOF' || true
+use POSIX qw(setsid WNOHANG);
+my ($limit, $flag, @cmd) = @ARGV;
+my $pid = fork();
+defined $pid or exit 127;
+if ($pid == 0) { setsid(); exec { $cmd[0] } @cmd; exit 127; }
+sub killgrp { kill $_[0], -$pid; kill $_[0], $pid; } # 第二個 kill：setsid 失敗時沒有獨立群組
+for my $s (qw(TERM INT HUP)) { $SIG{$s} = sub { killgrp("KILL"); exit 143; }; }
+my ($deadline, $kill_at, $timedout, $status) = (time + $limit, 0, 0, 0);
+while (1) {
+  my $r = waitpid($pid, WNOHANG);
+  if ($r == $pid) { $status = $?; last; }
+  last if $r < 0;
+  if (!$timedout && time >= $deadline) {
+    $timedout = 1;
+    if (open(my $f, ">", $flag)) { close $f; }
+    killgrp("TERM");
+    $kill_at = time + 5;
+  }
+  killgrp("KILL") if $timedout && time >= $kill_at;
+  select(undef, undef, undef, 0.1);
+}
+killgrp("KILL");
+exit($timedout ? 124 : ($status & 127) ? 128 + ($status & 127) : $status >> 8);
+PL_EOF
+
+AGENT_OUT="$WORK/agent.out"
+AGENT_TIMEOUT_FLAG="$WORK/agent.timeout"
+perl -e "$WATCHDOG_PL" "$AGENT_TIMEOUT" "$AGENT_TIMEOUT_FLAG" \
+  env -i "${AGENT_ENV[@]}" claude "${ARGS[@]}" <"$PROMPT" >"$AGENT_OUT" 2>"$WORK/agent.err" &
+AGENT_PID=$!
+{ wait "$AGENT_PID"; } 2>/dev/null
+AGENT_RC=$?
+AGENT_PID="" # 看門狗已自行收掉 agent 行程群組
+stop_background
+[ -z "$AGENT_HOME" ] || rm -rf "$AGENT_HOME"
+COST_USD="$(jq -r '.total_cost_usd | if type == "number" then tostring else empty end' "$AGENT_OUT" 2>/dev/null)" || COST_USD=""
+
+# ---------- agent 後防護（先於任何 git 指令）----------
+VIOL=""
+git_meta_manifest >"$WORK/meta.after"
+if ! cmp -s "$WORK/meta.before" "$WORK/meta.after"; then
+  restore_git_meta
+  VIOL="agent modified git config/hooks (restored)"
+fi
+if [ -z "$VIOL" ]; then
+  if [ "$(g symbolic-ref HEAD 2>/dev/null)" != "refs/heads/$BRANCH" ] || [ "$(g rev-parse HEAD 2>/dev/null)" != "$HEAD_BEFORE" ]; then
+    VIOL="agent moved HEAD"
+  fi
+fi
+# 以下 git 指令都在還原設定之後，且經 g() 關掉 fsmonitor／hooks
+list_nested_git >"$WORK/nested.after"
+comm -13 "$WORK/nested.before" "$WORK/nested.after" >"$WORK/nested.new"
+list_ignored >"$WORK/ignored.after"
+comm -13 "$WORK/ignored.before" "$WORK/ignored.after" >"$WORK/ignored.new"
+if [ -z "$VIOL" ] && [ -s "$WORK/nested.new" ]; then VIOL="agent created nested git repository"; fi
+if [ -z "$VIOL" ] && [ -s "$WORK/ignored.new" ]; then
+  VIOL="agent wrote gitignored file(s): $(head -n 3 "$WORK/ignored.new" | tr '\n' ' ')"
+fi
+[ -z "$VIOL" ] || bail failed "$VIOL"
+# 逾時：已先完成上面的 .git manifest 比對與還原才執行任何 git 指令（discard_changes 內有 git）
+[ ! -e "$AGENT_TIMEOUT_FLAG" ] || bail failed "agent 逾時（超過 ${AGENT_TIMEOUT} 秒），已終止並丟棄改動"
+[ "$AGENT_RC" -eq 0 ] || bail failed "agent exited with code $AGENT_RC"
+
+# ---------- 解析結果 ----------
+# 視為成功需同時滿足：is_error 為 false、subtype 為 success、structured_output 符合 schema（五個欄位、元素欄位皆為字串）。
+# （實測：認證失敗時 subtype 仍是 "success"，只有 is_error=true）
+VALID="$(jq -r '
+  def strs($k): type == "array" and all(.[]; type == "object" and ([.[$k[]]] | all(.[]; type == "string")));
+  if (.is_error == false and .subtype == "success"
+      and (.structured_output | type == "object"
+           and (.summary | type == "string")
+           and (.changes | strs(["file", "what", "evidence"]))
+           and (.deletes | strs(["file", "reason"]))
+           and (.moves | strs(["from", "to", "reason"]))
+           and (.needsHuman | strs(["file", "question"]))))
+  then "ok" else "bad" end' "$AGENT_OUT" 2>/dev/null)" || VALID="bad"
+if [ "$VALID" != "ok" ]; then
+  SUB="$(jq -r '.subtype // "?"' "$AGENT_OUT" 2>/dev/null || echo '?')"
+  bail failed "agent did not return a valid result (subtype=$SUB)"
+fi
+RESULT_JSON="$WORK/result.json"
+jq -c '.structured_output' "$AGENT_OUT" >"$RESULT_JSON"
+AGENT_SUMMARY="$(jq -r '.summary' "$RESULT_JSON")"
+
+# ---------- 套用 deletes／moves ----------
+# agent 沒有 Bash，無法刪檔或搬檔：它在結果中列出清單，由腳本逐筆驗證後以 git rm／git mv 執行。
+# 先驗證全部、再執行；任一筆不合格 → 整批視為越界。
+if jq -e '[.deletes[].file, .moves[].from, .moves[].to] | any(.[]; test("[[:cntrl:]]"))' "$RESULT_JSON" >/dev/null 2>&1; then
+  bail failed "invalid path in deletes/moves (control character)"
+fi
+DEL_LIST=()
+while IFS= read -r x; do DEL_LIST+=("$x"); done < <(jq -r '.deletes[].file' "$RESULT_JSON")
+MV_FROM=()
+while IFS= read -r x; do MV_FROM+=("$x"); done < <(jq -r '.moves[].from' "$RESULT_JSON")
+MV_TO=()
+while IFS= read -r x; do MV_TO+=("$x"); done < <(jq -r '.moves[].to' "$RESULT_JSON")
+
+# 已追蹤的一般檔（不是符號連結、gitlink、目錄）
+tracked_regular() { # $1=正規化路徑
+  local ent mode
+  ent="$(g ls-files -s -z -- "$1" 2>/dev/null | tr '\0' '\n')"
+  [ -n "$ent" ] || return 1
+  case "$ent" in *$'\n'*) return 1 ;; esac # 多筆＝目錄
+  [ "${ent#*$'\t'}" = "$1" ] || return 1
+  mode="${ent%% *}"
+  case "$mode" in 100644|100755) ;; *) return 1 ;; esac
+  [ -f "$1" ] && [ ! -L "$1" ]
+}
+has_symlink_component() { # $1=路徑：任一層（含最後一層）是符號連結
+  local acc="" rest="$1" seg
+  while [ -n "$rest" ]; do
+    case "$rest" in
+      */*) seg="${rest%%/*}"; rest="${rest#*/}" ;;
+      *) seg="$rest"; rest="" ;;
+    esac
+    acc="${acc:+$acc/}$seg"
+    [ ! -L "$acc" ] || return 0
+  done
+  return 1
+}
+SEEN_SRC="$WORK/seen.src"
+SEEN_DST="$WORK/seen.dst"
+: >"$SEEN_SRC"
+: >"$SEEN_DST"
+NORM=""
+BAD=""
+validate_src() { # $1=原始路徑 $2=delete|move → NORM；失敗回 1 並設 BAD
+  local p
+  p="$(norm_path "$1")" || { BAD="invalid path in $2: $(clip 80 "$1")"; return 1; }
+  case "$p" in *.md) ;; *) BAD="not a .md file in $2: $(clip 80 "$p")"; return 1 ;; esac
+  tracked_regular "$p" || { BAD="not a tracked regular file in $2: $(clip 80 "$p")"; return 1; }
+  if [ -n "$(printf '%s\0' "$p" | deny_hits)" ]; then BAD="forbidden path in $2: $(clip 80 "$p")"; return 1; fi
+  if in_archive "$p"; then BAD="file in archive dir cannot be ${2}d: $(clip 80 "$p")"; return 1; fi
+  if grep -Fxqe "$p" "$SEEN_SRC"; then BAD="duplicate path in deletes/moves: $(clip 80 "$p")"; return 1; fi
+  printf '%s\n' "$p" >>"$SEEN_SRC"
+  NORM="$p"
+}
+validate_dest() { # $1=原始路徑 → NORM
+  local p
+  p="$(norm_path "$1")" || { BAD="invalid move destination: $(clip 80 "$1")"; return 1; }
+  case "$p" in *.md) ;; *) BAD="move destination is not .md: $(clip 80 "$p")"; return 1 ;; esac
+  in_archive "$p" || { BAD="move destination outside archive dirs: $(clip 80 "$p")"; return 1; }
+  if [ -n "$(printf '%s\0' "$p" | deny_hits)" ]; then BAD="forbidden move destination: $(clip 80 "$p")"; return 1; fi
+  if [ -e "$p" ] || [ -L "$p" ]; then BAD="move destination already exists: $(clip 80 "$p")"; return 1; fi
+  if has_symlink_component "$p"; then BAD="move destination passes through a symlink: $(clip 80 "$p")"; return 1; fi
+  if grep -Fxqe "$p" "$SEEN_DST"; then BAD="duplicate move destination: $(clip 80 "$p")"; return 1; fi
+  printf '%s\n' "$p" >>"$SEEN_DST"
+  NORM="$p"
+}
+DEL_NORM=()
+for ((i = 0; i < ${#DEL_LIST[@]}; i++)); do
+  validate_src "${DEL_LIST[$i]}" delete || bail failed "$BAD"
+  # 設計與決策紀錄只能搬移，不能刪除
+  if [ -n "$(printf '%s\0' "$NORM" | move_only_hits)" ]; then bail failed "move-only path cannot be deleted: $(clip 80 "$NORM")"; fi
+  DEL_NORM+=("$NORM")
+done
+MVF_NORM=()
+MVT_NORM=()
+for ((i = 0; i < ${#MV_FROM[@]}; i++)); do
+  validate_src "${MV_FROM[$i]}" move || bail failed "$BAD"
+  from="$NORM"
+  validate_dest "${MV_TO[$i]}" || bail failed "$BAD"
+  MVF_NORM+=("$from")
+  MVT_NORM+=("$NORM")
+done
+for ((i = 0; i < ${#DEL_NORM[@]}; i++)); do
+  g rm -f -q -- "${DEL_NORM[$i]}" >/dev/null 2>&1 || bail failed "git rm failed: $(clip 80 "${DEL_NORM[$i]}")"
+done
+for ((i = 0; i < ${#MVF_NORM[@]}; i++)); do
+  mkdir -p -- "$(dirname "${MVT_NORM[$i]}")" 2>/dev/null || bail failed "cannot create directory for $(clip 80 "${MVT_NORM[$i]}")"
+  g mv -- "${MVF_NORM[$i]}" "${MVT_NORM[$i]}" >/dev/null 2>&1 || bail failed "git mv failed: $(clip 80 "${MVF_NORM[$i]}")"
+done
+
+# ---------- 暫存全部變更，取得變更清單 ----------
+g add -A -- . >/dev/null 2>&1 || bail failed "git add failed"
+if g diff --cached --quiet "$HEAD_BEFORE"; then
+  bail no_change "no documentation changes needed: $(clip 300 "$AGENT_SUMMARY")"
+fi
+# 子模組／gitlink 的任何變動、或出現符號連結（mode 120000）視為越界
+if ! g diff --ignore-submodules=none --quiet \
+  || g diff --cached --raw --no-renames "$HEAD_BEFORE" | awk '{ if (substr($1, 2) == "160000" || $2 == "160000" || $2 == "120000") f = 1 } END { exit !f }'; then
+  bail failed "agent changed a submodule, gitlink or symlink"
+fi
+NS_FILE="$WORK/name-status.bin"
+g diff --cached --name-status -M -z "$HEAD_BEFORE" >"$NS_FILE" || bail failed "git diff failed"
+
+# ---------- 越界檢查 ----------
+# 變更清單格式（-z）：「狀態\0路徑\0」，搬移為「R<相似度>\0舊路徑\0新路徑\0」。
+read_entry() { # 從 fd 3 讀一筆 → ST／OP／NP（非搬移時 OP 為空）；EOF 回 1
+  IFS= read -r -d '' ST <&3 || return 1
+  case "$ST" in
+    R*|C*) IFS= read -r -d '' OP <&3; IFS= read -r -d '' NP <&3 ;;
+    *) OP=""; IFS= read -r -d '' NP <&3 ;;
+  esac
+  return 0
+}
+ALL_PATHS="$WORK/all-paths.bin"
+: >"$ALL_PATHS"
+exec 3<"$NS_FILE"
+while read_entry; do
+  printf '%s\0' "$NP" >>"$ALL_PATHS"
+  [ -z "$OP" ] || printf '%s\0' "$OP" >>"$ALL_PATHS"
+done
+exec 3<&-
+deny_hits <"$ALL_PATHS" >"$WORK/deny.hits"
+move_only_hits <"$ALL_PATHS" >"$WORK/move-only.hits"
+CONTENT_LIST="$WORK/content.txt"
+REMOVED_LIST="$WORK/removed.txt" # 「舊路徑 TAB 新路徑（刪除時為空）」，供連結檢查
+: >"$CONTENT_LIST"
+: >"$REMOVED_LIST"
+CONTENT_FILES=0
+REMOVED_COUNT=0
+CHANGED_FILES=0
+VIOL=""
+exec 3<"$NS_FILE"
+while read_entry; do
+  CHANGED_FILES=$((CHANGED_FILES + 1))
+  old="${OP:-$NP}"
+  case "$old$NP" in *$'\n'*) VIOL="path with newline in change list"; break ;; esac
+  case "${ST:0:1}" in A|M|D|R) ;; *) VIOL="unexpected change type $ST: $(clip 80 "$NP")"; break ;; esac
+  for p in "$old" "$NP"; do
+    case "$p" in *.md) ;; *) VIOL="agent changed non-.md file: $(clip 80 "$p")"; break 2 ;; esac
+    if grep -Fxqe "$p" "$WORK/deny.hits"; then VIOL="agent changed forbidden path: $(clip 80 "$p")"; break 2; fi
+  done
+  # 只能搬移：該路徑下的檔案只允許 R100，且目的地在封存目錄
+  if grep -Fxqe "$old" "$WORK/move-only.hits" || grep -Fxqe "$NP" "$WORK/move-only.hits"; then
+    if [ "$ST" != "R100" ] || ! in_archive "$NP"; then
+      VIOL="move-only path may only be moved into an archive dir: $(clip 80 "$old")"; break
+    fi
+  fi
+  # 封存目錄既有檔：只允許新增、搬入，以及 README.md 的修改
+  if [ "${ST:0:1}" != "A" ] && in_archive "$old"; then
+    if [ "$ST" != "M" ] || [ "${old##*/}" != "README.md" ]; then
+      VIOL="existing file in archive dir cannot be changed: $(clip 80 "$old")"; break
+    fi
+  fi
+  case "$ST" in
+    A|M) CONTENT_FILES=$((CONTENT_FILES + 1)); printf '%s\n' "$NP" >>"$CONTENT_LIST" ;;
+    D) REMOVED_COUNT=$((REMOVED_COUNT + 1)); printf '%s\t\n' "$NP" >>"$REMOVED_LIST" ;;
+    R100) REMOVED_COUNT=$((REMOVED_COUNT + 1)); printf '%s\t%s\n' "$OP" "$NP" >>"$REMOVED_LIST" ;;
+    R*) CONTENT_FILES=$((CONTENT_FILES + 1)); printf '%s\n' "$NP" >>"$CONTENT_LIST"; printf '%s\t%s\n' "$OP" "$NP" >>"$REMOVED_LIST" ;;
+  esac
+done
+exec 3<&-
+[ -z "$VIOL" ] || bail failed "$VIOL"
+
+# 內容修改的行數（新增＋刪除；只算 A／M／R<100，刪除與原樣搬移不計）
+NUM_FILE="$WORK/numstat.bin"
+g diff --cached --numstat -M -z "$HEAD_BEFORE" >"$NUM_FILE" || bail failed "git diff failed"
+LINE_COUNT=0
+exec 3<"$NUM_FILE"
+while IFS= read -r -d '' rec <&3; do
+  add="${rec%%$'\t'*}"
+  rest="${rec#*$'\t'}"
+  rem="${rest%%$'\t'*}"
+  pth="${rest#*$'\t'}"
+  if [ -z "$pth" ]; then IFS= read -r -d '' _old <&3; IFS= read -r -d '' pth <&3; fi
+  grep -Fxqe "$pth" "$CONTENT_LIST" || continue
+  case "$add" in ''|*[!0-9]*) ;; *) LINE_COUNT=$((LINE_COUNT + add)) ;; esac
+  case "$rem" in ''|*[!0-9]*) ;; *) LINE_COUNT=$((LINE_COUNT + rem)) ;; esac
+done
+exec 3<&-
+if [ "$CONTENT_FILES" -gt "$MAX_FILES" ] || [ "$LINE_COUNT" -gt "$MAX_LINES" ]; then
+  bail failed "change too large: $CONTENT_FILES files (max $MAX_FILES), $LINE_COUNT lines (max $MAX_LINES)"
+fi
+if [ "$REMOVED_COUNT" -gt "$MAX_REMOVALS" ]; then
+  bail failed "too many removals: $REMOVED_COUNT files (max $MAX_REMOVALS)"
+fi
+
+# ---------- 連結檢查（機械式；殘留引用不算失敗，Task 3 列在 PR 描述）----------
+DANGLING="$WORK/dangling.txt"
+: >"$DANGLING"
+while IFS=$'\t' read -r o n; do
+  [ -n "$o" ] || continue
+  grep -rnIF --include='*.md' --exclude-dir=.git --exclude-dir=node_modules -e "${o##*/}" . 2>/dev/null \
+    | cut -d: -f1,2 | sed 's#^\./##' | awk -F: -v self="$n" '$1 != self' >>"$DANGLING"
+done <"$REMOVED_LIST"
+awk '!seen[$0]++' "$DANGLING" | head -n 50 >"$DANGLING.tmp" && mv -f "$DANGLING.tmp" "$DANGLING"
+while IFS= read -r dl; do echo "docs-refresh: dangling reference: $(san "$dl")"; done <"$DANGLING"
+echo "docs-refresh: $CONTENT_FILES content file(s), $LINE_COUNT line(s), $REMOVED_COUNT removal(s) passed boundary check"
+
+# ---------- commit／push／開 PR（Task 3 實作）----------
+# TASK3-PLACEHOLDER：Task 3 以 commit／push／開 PR 取代下一行；此時變更已 staged 在 $BRANCH
+terminal failed "commit not implemented (Task 3): $CHANGED_FILES change(s) staged on $BRANCH"
