@@ -8,7 +8,7 @@ name: docs-refresh
 
 on:
   schedule:
-    - cron: '17 23 * * 0' # UTC；台灣週一 07:17
+    - cron: '17 23 * * 0' # UTC 週日 23:17＝台灣週一 07:17
   workflow_dispatch:
     inputs:
       target:
@@ -27,15 +27,15 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: read
-  id-token: write
+# 權限在 job 層級宣告（targets 只讀、refresh 才有 id-token: write），頂層不宣告
 
 jobs:
   # 不需要任何 secret，因此不宣告 environment
   targets:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       matrix: ${{ steps.read.outputs.matrix }}
       count: ${{ steps.read.outputs.count }}
@@ -59,6 +59,12 @@ jobs:
               archiveDirs: ((.archiveDirs // ["docs/archive/"]) | join(" "))
             }]' docs-refresh/targets.json)"
           count="$(printf '%s' "$matrix" | jq 'length')"
+          # 手動指定了 target 卻沒有任何符合：不能靜默跳過（refresh 會因 count=0 被略過而顯示綠燈）
+          if [ "$count" = "0" ] && [ -n "$TARGET_FILTER" ]; then
+            echo "找不到目標 repo '${TARGET_FILTER}'，docs-refresh/targets.json 的可用清單：" >&2
+            jq -r '.[].repo' docs-refresh/targets.json >&2
+            exit 1
+          fi
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "count=$count" >> "$GITHUB_OUTPUT"
 
@@ -69,6 +75,9 @@ jobs:
     # App 私鑰與專屬的 Anthropic federation rule 都綁在這個 environment：
     # 只有本 job 的 OIDC subject（repo:…:environment:docs-refresh）換得到權杖，security-scan 的 job 不行。
     environment: docs-refresh
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 45
     concurrency:
       group: docs-refresh-${{ matrix.target.repo }}
@@ -78,8 +87,11 @@ jobs:
       matrix:
         target: ${{ fromJson(needs.targets.outputs.matrix) }}
     steps:
+      # th-beacon（腳本來源）與目標 repo 是同層的兩個目錄：目標 repo 不放在 th-beacon 的 checkout 之內，
+      # 否則 th-beacon 的 CLAUDE.md 位於 agent cwd 的上層，Claude Code 會把它當成稽核對象的專案記憶載入。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: beacon
           persist-credentials: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -130,10 +142,12 @@ jobs:
           repository: ${{ matrix.target.repo }}
           token: ${{ steps.app-token.outputs.token }}
           path: target-repo
+          ref: ${{ matrix.target.baseBranch }}
           fetch-depth: 0
           persist-credentials: false
 
-      # 排程：每月第一個週一（當天日期 ≤ 7）跑 full，其餘 incremental；手動：取輸入
+      # 排程：UTC 週日 23:17 執行（台灣週一 07:17）；UTC 日期 ≤ 7 的那一次跑 full，其餘 incremental，
+      # 即每月恰好一次 full（台灣日期為 2–8 日的週一）。手動：取輸入
       - name: 決定模式
         id: mode
         env:
@@ -157,8 +171,8 @@ jobs:
           DISABLE_AUTOUPDATER: '1'
           MODE: ${{ steps.mode.outputs.mode }}
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          # 腳本以此決定 gh --repo；預設值是 th-beacon 自己，必須明確指向目標 repo
-          GITHUB_REPOSITORY: ${{ matrix.target.repo }}
+          # 腳本以此決定 gh --repo（預設的 GITHUB_REPOSITORY 是 th-beacon 自己，且 GitHub 不保證可覆寫，所以不覆寫它）
+          DOCS_REFRESH_REPO: ${{ matrix.target.repo }}
           BASE_BRANCH: ${{ matrix.target.baseBranch }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           DOCS_REFRESH_REVIEWER: ${{ matrix.target.reviewer }}
@@ -172,7 +186,7 @@ jobs:
           ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
           ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
         run: |
-          bash ../scripts/docs-refresh.sh "$MODE" | tee "$RUNNER_TEMP/docs-refresh.out"
+          bash ../beacon/scripts/docs-refresh.sh "$MODE" | tee "$RUNNER_TEMP/docs-refresh.out"
           status="$(grep '^STATUS=' "$RUNNER_TEMP/docs-refresh.out" | tail -n 1 | cut -d= -f2-)" || status=""
           echo "status=$status" >> "$GITHUB_OUTPUT"
 
@@ -189,7 +203,7 @@ jobs:
           status=pass
           if [ "$REFRESH_STATUS" = "failed" ] || [ -z "$REFRESH_STATUS" ]; then status=fail; fi
           BEACON_URL="${BEACON_BASE_URL%/}/api/heartbeat" \
-            bash scripts/heartbeat-to-beacon.sh docs-refresh "$status" "$RUN_URL" || true
+            bash beacon/scripts/heartbeat-to-beacon.sh docs-refresh "$status" "$RUN_URL" || true
 
       # 放在心跳之後，讓失敗也有心跳可報
       - name: 依結果判定 job

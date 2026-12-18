@@ -91,9 +91,10 @@ th-beacon/.github/workflows/docs-refresh.yml（每週一次／手動）
 
 - 觸發：`schedule`（每週一台灣早上）與 `workflow_dispatch`。**不可加 `pull_request`／`push`**（持有可寫入其他 repo 的 App 憑證）。
 - `workflow_dispatch` 輸入：`target`（只跑某一個 repo，空白＝全部）、`mode`（`incremental`｜`full`，預設 `incremental`）、`dry_run`（布林）。
-- 排程固定跑 `incremental`；每月第一次排程跑 `full`（由 workflow 以日期判斷：當天日期 ≤ 7）。
+- 排程在 UTC 週日 23:17（台灣週一 07:17）執行，固定跑 `incremental`，唯 UTC 日期 ≤ 7 的那一次跑 `full`（workflow 以 `date -u +%d` 判斷），即每月恰好一次（台灣日期為 2–8 日的週一）。
+- `workflow_dispatch` 的 `target` 非空但沒有任何目標符合 → `targets` job 以 exit 1 結束並印出 `targets.json` 的可用 repo 清單，不靜默跳過。
 - `refresh` job 宣告 `environment: docs-refresh`（`targets` job 不需要 secret，不宣告）。原因：App 私鑰與專屬的 Anthropic federation rule 只綁這個 environment——job 的 OIDC subject 因此是 `repo:thbeacon789/th-beacon:environment:docs-refresh`，只有本 job 換得到該 rule 的權杖、讀得到 App 私鑰；`security-scan` 的 job 兩者皆用不到。environment 另限定只有 `main` 分支可部署。
-- 權限：`contents: read`、`id-token: write`。第三方 action 釘 commit SHA、checkout 一律 `persist-credentials: false`、所有 `${{ }}` 經 env 傳入（同 `security-scan.yml`）。
+- 權限在 job 層級：`targets` 只有 `contents: read`；`refresh` 為 `contents: read`＋`id-token: write`（頂層不宣告）。`refresh` 把 th-beacon checkout 到 `beacon/`、目標 repo（`ref: <baseBranch>`）checkout 到 `target-repo/`，兩者同層，使 agent 的 cwd 往上找不到 th-beacon 的 `CLAUDE.md`；腳本以 `bash ../beacon/scripts/docs-refresh.sh` 執行，目標 repo 以 `DOCS_REFRESH_REPO` 傳入（**不覆寫 `GITHUB_REPOSITORY`**，GitHub 不保證預設 `GITHUB_*` 可覆寫）。第三方 action 釘 commit SHA、checkout 一律 `persist-credentials: false`、所有 `${{ }}` 經 env 傳入（同 `security-scan.yml`）。
 - 目標 repo 的寫入權杖由 `actions/create-github-app-token` 產生，限定單一目標 repo；只傳給腳本，不傳給 agent。
 - `concurrency` 以目標 repo 為 group，不取消進行中的 run。
 - 尾端心跳 step 用 `if: always()`，心跳名稱 `docs-refresh`；未登記回 404 不讓 job 失敗。
@@ -107,27 +108,27 @@ th-beacon/.github/workflows/docs-refresh.yml（每週一次／手動）
 **環境變數**
 
 - 必要：`BASE_BRANCH`、`RUN_URL`、`GH_TOKEN`、Anthropic WIF 四個變數與 runner 的 OIDC 兩個變數（同 ai-fix）。
-- 選填：`DOCS_REFRESH_REVIEWER`、`DOCS_REFRESH_EXCLUDE`（空白分隔 glob）、`DOCS_REFRESH_MODEL`（預設 `claude-sonnet-5-5`）、`DOCS_REFRESH_MAX_BUDGET_USD`（預設 5）、`DOCS_REFRESH_MAX_TURNS`（預設 80）、`DOCS_REFRESH_AGENT_TIMEOUT_SEC`（預設 1500）、`DOCS_REFRESH_WINDOW_DAYS`（增量視窗，預設 8）、`DOCS_REFRESH_MAX_FILES`（預設 40）、`DOCS_REFRESH_MAX_LINES`（預設 1500）、`DOCS_REFRESH_DRY_RUN`、`DOCS_REFRESH_LOCAL_AUTH`。
+- 選填：`DOCS_REFRESH_REVIEWER`、`DOCS_REFRESH_EXCLUDE`（空白分隔 glob）、`DOCS_REFRESH_MODEL`（預設 `claude-sonnet-5-5`）、`DOCS_REFRESH_MAX_BUDGET_USD`（預設 5）、`DOCS_REFRESH_MAX_TURNS`（預設 80）、`DOCS_REFRESH_AGENT_TIMEOUT_SEC`（預設 1500）、`DOCS_REFRESH_WINDOW_DAYS`（增量視窗，預設 8）、`DOCS_REFRESH_MAX_FILES`（預設 40）、`DOCS_REFRESH_MAX_LINES`（預設 1500）、`DOCS_REFRESH_MAX_FILE_BYTES`（單檔位元組上限，預設 524288）、`DOCS_REFRESH_REPO`（gh 的目標 repo，未設退回 `GITHUB_REPOSITORY`，再未設用 origin）、`DOCS_REFRESH_DRY_RUN`、`DOCS_REFRESH_LOCAL_AUTH`。`DOCS_REFRESH_EXCLUDE` 條目會正規化：去掉開頭 `./`、結尾 `/` 補成 `/**`、不含萬用字元且對應到已追蹤目錄者視為 `<條目>/**`。
 - `DOCS_REFRESH_LOCAL_AUTH=1`：不走 WIF，改用本機已登入的 claude CLI 憑證（僅供本機驗收，CI 不設）。此模式下 agent 沿用使用者的 HOME，但仍以 `--setting-sources` 與工具白名單限制行為。
 
 **步驟**
 
 1. **前置檢查**：工具齊全；`.git` 是真實目錄；工作樹乾淨；HEAD 在 `BASE_BRANCH`。
-2. **去重**：`gh pr list --head beacon/docs-refresh --state open` 有結果 → 印訊息、exit 0，不呼叫模型。查詢失敗同樣跳過。
+2. **去重**：`gh pr list --head beacon/docs-refresh --state open` 有結果 → 印訊息、exit 0，不呼叫模型（`skipped`）。查詢前先印 `docs-refresh: target repo <值或 (origin)>`。**查詢失敗、輸出空白或無法解析 → `failed`**（偏離初版「同樣跳過」：持續性的認證錯誤若算 `skipped`，心跳會永遠綠燈；ai-fix 選擇跳過是為了不覆寫 issue 上的 `pr_opened` 回報，這裡沒有那個回報）。
 3. **增量跳過**：`incremental` 模式下，`git log --since=<WINDOW_DAYS> days` 無任何 commit → 跳過。
 4. **準備 prompt**（見 §6），增量模式附上視窗內的 `git log --stat`（限長）作為重點提示；`full` 模式不附。
 5. **建分支** `beacon/docs-refresh`（一律從當下的 `BASE_BRANCH` 重新建立，不沿用遠端同名分支；步驟 11 以 force push 覆蓋遠端殘留的舊分支——能走到這一步代表該分支沒有 open PR），記錄 `HEAD_BEFORE` 與 `.git` manifest。
-6. **呼叫 agent**：`claude -p`，工具只給 `Read`、`Grep`、`Glob`、`Edit`／`Write`（限 `./**/*.md`）；無 Bash、無網路工具、無 MCP；`--setting-sources user` 關掉目標 repo 的 hooks 與 `.mcp.json`；以 `--output-format json` 搭配 JSON schema 取得結構化結果（§6.3）。
+6. **呼叫 agent**：`claude -p`，工具只給 `Read`、`Grep`、`Glob`、`Edit`／`Write`（限 `./**/*.md`）；無 Bash、無網路工具、無 MCP；`--setting-sources user` 關掉目標 repo 的 hooks，並加 `--strict-mcp-config`（目標 repo 可能追蹤 `.mcp.json`；CLI 2.1.325 的 `--help` 列有此旗標）。看門狗與 agent 都在 `env -i` 白名單下啟動，看門狗的環境不含 `GH_TOKEN` 與 OIDC request token；以 `--output-format json` 搭配 JSON schema 取得結構化結果（§6.3）。
 7. **套用檔案操作**：agent 無法刪檔或搬檔，改由它在結果中列出 `deletes` 與 `moves`，腳本逐筆驗證後以 `git rm`／`git mv` 執行。驗證條件：路徑為已追蹤檔、副檔名 `.md`、不在禁改清單、不含 `..`、非符號連結；`moves` 的目的地必須在 `archiveDirs` 任一前綴下且尚不存在；`docs/superpowers/{specs,plans}/**` 與 `docs/adr/**` 下的檔案不可出現在 `deletes`（只能搬移或不動）。任一筆不合格 → 整批視為越界。
 8. **越界檢查**（任一成立即 `failed`，還原工作樹，不 push）：
    - `.git` manifest 有變、HEAD 被移動。
    - 變更清單（含新增、刪除、搬移）出現非 `.md` 檔，或命中禁改清單。
    - 出現新的被忽略檔或巢狀 `.git`。
-   - 內容修改（新增＋修改的檔案）超過 `DOCS_REFRESH_MAX_FILES` 檔或 `DOCS_REFRESH_MAX_LINES` 行。刪除與搬移**不計入**這兩個上限，另以 `DOCS_REFRESH_MAX_REMOVALS`（刪除＋搬移的檔數，預設 80）限制——首次完整模式會一次清掉大量舊檔，不應因此被擋。
+   - 內容修改（新增＋修改的檔案）超過 `DOCS_REFRESH_MAX_FILES` 檔或 `DOCS_REFRESH_MAX_LINES` 行，或任一新增／修改的 `.md`（staged blob）超過 `DOCS_REFRESH_MAX_FILE_BYTES` 位元組（單行極長的檔案行數檢查擋不住）。刪除與搬移**不計入**這兩個上限，另以 `DOCS_REFRESH_MAX_REMOVALS`（刪除＋搬移的檔數，預設 80）限制——首次完整模式會一次清掉大量舊檔，不應因此被擋。
 9. **連結檢查**（機械式）：對每個被刪除或搬移的檔案，在剩餘的 `.md` 中搜尋其舊路徑與檔名；有殘留引用 → 不視為失敗，但列在 PR 描述的「需人工確認」段。
 10. **無變更** → 狀態 `no_change`，不開 PR。
 11. **commit／push／開 PR**：單一 commit，作者為 GitHub App；PR 標題 `docs: 文件例行更新（YYYY-MM-DD）`；指定 reviewer。乾跑模式做到 commit 為止，不 push、不開 PR。
-12. **輸出**：stdout 印 `STATUS=`（`pr_opened`｜`no_change`｜`skipped`｜`failed`，乾跑為 `ready`）、`COST_USD=`、`SUMMARY=`；CI 中另寫入 `$GITHUB_STEP_SUMMARY`。一律 exit 0（參數或必要 env 錯誤為 exit 2），心跳的 pass／fail 由 workflow 依 `STATUS` 決定（`failed` → fail）。
+12. **輸出**：stdout 印 `STATUS=`（`pr_opened`｜`no_change`｜`skipped`｜`failed`，乾跑為 `ready`）、`COST_USD=`（四捨五入到小數兩位）、`SUMMARY=`；CI 中另寫入 `$GITHUB_STEP_SUMMARY`；乾跑另把 diffstat 與 patch（截到 60000 字元，fence 比內容中最長的反引號連續段更長）附在 step summary，不進 PR 描述。一律 exit 0（參數或必要 env 錯誤為 exit 2），心跳的 pass／fail 由 workflow 依 `STATUS` 決定（`failed` → fail）。
 
 **禁改清單（內建，另加 `DOCS_REFRESH_EXCLUDE`）**
 
@@ -216,7 +217,7 @@ Prompt 放在獨立檔案 `scripts/docs-refresh-prompt.md`，腳本讀入後附�
 
 **Trustnel 實測（本機）**
 
-1. 對 `/Users/navibluer/Code/trustnel`（monorepo：`apps/*`、`packages/*`，根目錄與 `apps/{web,api}` 各有 `CLAUDE.md`／`AGENTS.md`）開一個獨立的 git worktree（不動使用者的工作目錄）。
+1. 對 `/Users/navibluer/Code/trustnel`（monorepo：`apps/*`、`packages/*`，根目錄與 `apps/{web,api}` 各有 `CLAUDE.md`／`AGENTS.md`）開一個獨立的 clone（不動使用者的工作目錄；**不能用 git worktree**：腳本拒絕 gitfile 形式的 `.git`）。2026-12-18 已以此方式對 `trustnel/trustnel` 完整模式乾跑一次（16 份修改、1 刪除、3 封存、費用約 US$1.67）。
 2. 以 `DOCS_REFRESH_LOCAL_AUTH=1 DOCS_REFRESH_DRY_RUN=1` 跑 `full` 模式。
 3. 把產出的 diff、刪除／歸檔清單、`needsHuman` 交給使用者看。
 4. 依回饋調整 prompt，重跑到滿意。
