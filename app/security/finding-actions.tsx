@@ -9,7 +9,7 @@ import type { SecurityFindingStatus } from '@/core/security/findings'
 const IDLE: FindingActionState = { kind: 'idle' }
 
 const LABEL: Record<SecurityFindingStatus, { label: string; pending: string }> = {
-  resolved: { label: 'Close', pending: 'Updating…' },
+  resolved: { label: 'Resolve', pending: 'Updating…' },
   ignored: { label: 'Ignore', pending: 'Updating…' },
   open: { label: 'Reopen', pending: 'Updating…' },
 }
@@ -37,7 +37,7 @@ export function FindingActions({ id, status, transitions }: {
     <div className="security-finding-actions">
       {transitions.map((to) =>
         to === 'resolved' ? (
-          <CloseWithNote key={to} action={closeFindingAction.bind(null, id)} label="Close" />
+          <CloseWithNote key={to} action={closeFindingAction.bind(null, id)} label="Resolve" />
         ) : (
           <ActionForm key={to} id={id} from={status} to={to} />
         ),
