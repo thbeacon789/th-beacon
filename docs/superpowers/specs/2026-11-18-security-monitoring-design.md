@@ -368,8 +368,8 @@ Payload：
 **對外暴露（寫入時計算）**
 
 - 任一敏感路徑暴露＝`bad`，每個路徑一筆 `severity: high` 的發現。
-- 缺 `hsts`、`contentTypeOptions`、`frameProtection` 任一，或 `legacyTls` 為 true＝`warn`，各一筆 `medium` 發現。
-- 只缺 `csp` 或 `referrerPolicy`＝狀態仍為 `ok`，但各產生一筆 `low` 發現（列在待辦清單末段）。**【設計者決定】** 理由：多數網站沒有 CSP，若因此亮黃燈會讓這一欄長期失去鑑別力。
+- 缺 `frameProtection`，或 `legacyTls` 為 true＝`warn`，各一筆 `medium` 發現。首頁不是 HTML（`html: false`，例如純 JSON API）時不檢查 `frameProtection`；未帶 `html` 的舊快照照常檢查。
+- 缺 `hsts`、`contentTypeOptions`、`csp` 或 `referrerPolicy`＝狀態仍為 `ok`，但各產生一筆 `low` 發現（2026-12-18 將 `hsts`、`contentTypeOptions` 由 `medium` 降為 `low`：兩者缺了還需要其他條件才會出事，列為 `medium` 會蓋過真正該處理的防嵌入）（列在待辦清單末段）。**【設計者決定】** 理由：多數網站沒有 CSP，若因此亮黃燈會讓這一欄長期失去鑑別力。
 - 多個網域取最差。
 
 **變動（寫入時計算，僅 `kind: vm`）**

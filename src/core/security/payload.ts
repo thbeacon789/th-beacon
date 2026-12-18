@@ -242,7 +242,22 @@ function parseExposure(v: unknown, errors: string[]): ExposureFact[] | null {
       }
     }
 
-    if (ok && domain !== null && headers) out.push({ domain, sensitivePaths, headers, legacyTls, ...(probeErrors !== undefined ? { probeErrors } : {}) })
+    let html: boolean | undefined
+    if (e.html !== undefined) {
+      if (typeof e.html === 'boolean') html = e.html
+      else {
+        errors.push(`${p}.html 必須是布林`)
+        ok = false
+      }
+    }
+
+    if (ok && domain !== null && headers) {
+      out.push({
+        domain, sensitivePaths, headers, legacyTls,
+        ...(probeErrors !== undefined ? { probeErrors } : {}),
+        ...(html !== undefined ? { html } : {}),
+      })
+    }
   })
   return out
 }

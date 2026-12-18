@@ -508,7 +508,8 @@ th-beacon 自己的每日資安掃描（`.github/workflows/security-scan.yml`）
       "domain": "example.com",
       "sensitivePaths": [ { "path": "/.env", "exposed": false } ],
       "headers": { "hsts": true, "contentTypeOptions": true, "frameProtection": false, "csp": false, "referrerPolicy": true },
-      "legacyTls": false                  // true | false | null（無法判斷）
+      "legacyTls": false,                 // true | false | null（無法判斷）
+      "html": true                        // 選填：首頁（跟隨轉址後）回應是否為 HTML
     }
   ],
   "logVolume": [                          // 選填（hosted 僅在目標設定 logSources 時帶；未設定則省略）
@@ -544,6 +545,7 @@ th-beacon 自己的每日資安掃描（`.github/workflows/security-scan.yml`）
 | `inventory.listeners[].port` | 1–65535 整數；`proto` 為 `tcp`／`udp` |
 | `inventory.containers`（選填） | 陣列，最多 200 個；`name`／`image` 為非空字串（各至多 300 字），`ports` 為字串陣列（至多 50 個、每個至多 300 字） |
 | `exposure[].sensitivePaths`、`exposure[].headers` | 必填；`headers` 的五個鍵（`hsts`、`contentTypeOptions`、`frameProtection`、`csp`、`referrerPolicy`）都必須是布林 |
+| `exposure[].html` | 選填，布林：首頁（跟隨轉址後）的 `Content-Type` 是否為 `text/html`。`false` 時不檢查防嵌入標頭（沒有畫面可被嵌入）；未帶視為 HTML，照常檢查。非布林回 422 |
 | `exposure[].sensitivePaths[].path` | 必須以 `/` 開頭 |
 | `scannedAt` | 須為嚴格 ISO 8601 且帶時區（`YYYY-MM-DDTHH:MM:SS(.fff)?` 後接 `Z` 或 `±HH:MM`）；不得晚於現在 10 分鐘，**不得早於現在 2 小時**（`MAX_SCAN_AGE_HOURS`，擋住回填過去快照來偽造變動比對基準）。超出回 422 |
 | `certs[].notAfter`、`logVolume[].hourly[].hour` | 同上，須為帶時區的 ISO 8601；`"1"`、`"2026"` 這類寬鬆字串回 422 |

@@ -61,6 +61,8 @@ export async function probeDomain(
     domain,
     probeErrors: 0,
     sensitivePaths: [],
+    // 首頁（跟隨轉址後）是不是 HTML：不是的話沒有畫面可被嵌入，beacon 據此略過防嵌入檢查
+    html: /^text\/html\b/i.test(h.get('content-type') ?? ''),
     headers: {
       hsts: h.has('strict-transport-security'),
       contentTypeOptions: h.has('x-content-type-options'),

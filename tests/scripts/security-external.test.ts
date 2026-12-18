@@ -88,6 +88,14 @@ describe('probeDomain', () => {
     })
   })
 
+  it('html 依首頁 content-type 判定', async () => {
+    const htmlUrl = await start((_req, res) => { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end('<html></html>') })
+    expect((await probeDomain('app.example.test', [], { baseUrl: htmlUrl })).html).toBe(true)
+    await new Promise<void>((r) => server!.close(() => r()))
+    const jsonUrl = await start((_req, res) => { res.statusCode = 404; res.setHeader('content-type', 'application/json'); res.end('{}') })
+    expect((await probeDomain('app.example.test', [], { baseUrl: jsonUrl })).html).toBe(false)
+  })
+
   it('domain 格式不符直接拒絕', async () => {
     await expect(probeDomain('a b/../x', [])).rejects.toThrow()
   })

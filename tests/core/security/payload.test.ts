@@ -68,6 +68,18 @@ describe('parseSecurityScanPayload', () => {
     }
   })
 
+  it('exposure html：布林保留、缺省無此欄、非布林 422', () => {
+    const withHtml = (v: unknown) => {
+      const p = validVm()
+      ;(p.exposure as any[])[0].html = v
+      return parseSecurityScanPayload(p, now)
+    }
+    const ok = withHtml(false)
+    expect(ok.ok && ok.value.exposure[0].html).toBe(false)
+    const none = parseSecurityScanPayload(validVm(), now)
+    expect(none.ok && 'html' in none.value.exposure[0]).toBe(false)
+    expect(withHtml('yes').ok).toBe(false)
+  })
   it('exposure probeErrors：合法保留、缺省無此欄、負數或非整數 422', () => {
     const withPe = (v: unknown) => {
       const p = validVm()

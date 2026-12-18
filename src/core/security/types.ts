@@ -15,7 +15,7 @@ export interface CertFact { domain: string; notAfter: string; trusted?: boolean;
 export interface HourCount { hour: string; count: number } // hour 為 UTC 整點 ISO
 export interface LogSourceVolume { source: string; hourly?: HourCount[]; error?: true; anomalousHours?: string[] }
 export interface ExposureHeaders { hsts: boolean; contentTypeOptions: boolean; frameProtection: boolean; csp: boolean; referrerPolicy: boolean }
-export interface ExposureFact { domain: string; sensitivePaths: Array<{ path: string; exposed: boolean }>; headers: ExposureHeaders; legacyTls: boolean | null; probeErrors?: number }
+export interface ExposureFact { domain: string; sensitivePaths: Array<{ path: string; exposed: boolean }>; headers: ExposureHeaders; legacyTls: boolean | null; probeErrors?: number; /** 首頁回應是否為 HTML；選填：舊快照沒有此欄位，視為 HTML */ html?: boolean }
 export interface ScheduledEntry { location: string; schedule: string; executable: string; hash: string }
 export interface Listener { proto: 'tcp' | 'udp'; port: number; process: string }
 /** 執行中的容器；image 不含版本，ports 只含發佈到主機的對應 */
