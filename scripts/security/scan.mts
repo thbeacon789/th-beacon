@@ -18,7 +18,7 @@ import type { AuditSummary } from '../../src/core/security/collect/audit.ts'
 import { parseSecurityScanPayload } from '../../src/core/security/payload.ts'
 import { assemblePayload, unknownJudgment } from '../../src/core/security/collect/assemble.ts'
 import type { HostedLogSource, Judgment, TargetConfig } from '../../src/core/security/collect/assemble.ts'
-import { evaluateDeps } from '../../src/core/security/deps.ts'
+import { evaluateDeps, IMAGE_MISSING_ERROR } from '../../src/core/security/deps.ts'
 import { planImageScans } from '../../src/core/security/collect/images.ts'
 import type { CertFact, CheckResult, Evaluation, ExposureFact, ImageDeps, LogSourceVolume } from '../../src/core/security/types.ts'
 import { auditEnv, prepareAuditDir } from './lib/audit-run.ts'
@@ -199,8 +199,10 @@ function collectDeps(vm: VmFacts, dryDir: string | undefined): DepsOutcome {
     ? fixtureRunner(dryDir)
     : dockerOsvRunner({ osvBin: process.env.OSV_SCANNER_BIN || 'osv-scanner', timeoutMs: IMAGE_SCAN_TIMEOUT_MS, env: process.env })
   const images = scanImages(planImageScans(entries), runner)
-  const failedCount = images.filter((i) => i.error !== undefined).length
-  console.log(`套件掃描：映像檔 ${images.length}、失敗 ${failedCount}`)
+  // 「版本已不在倉庫」是已確定的事實，會成為一筆發現；不算掃描失敗，否則 job 會天天標紅直到對方重新部署
+  const missingCount = images.filter((i) => i.error === IMAGE_MISSING_ERROR).length
+  const failedCount = images.filter((i) => i.error !== undefined).length - missingCount
+  console.log(`套件掃描：映像檔 ${images.length}、失敗 ${failedCount}、版本已不在倉庫 ${missingCount}`)
   return { evaluation: evaluateDeps({ images }), images, failed: failedCount }
 }
 

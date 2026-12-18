@@ -78,6 +78,10 @@ export function isCovered(record: Pick<SecurityFindingRecord, 'check' | 'fingerp
       // runner 確定性計算，不受 judgedTruncated 影響；整體 warn／bad 仍可能夾帶掃描失敗的映像檔
       if (!checked(cov.checks.deps)) return false
       if (!cov.deps) return true
+      if (key.startsWith('image-missing:')) {
+        // 「版本不在倉庫」本次仍成立時會被重新觀察到，不走這裡；其他原因失敗則無法判斷，不算已檢查
+        return !cov.deps.some((d) => `image-missing:${d.image}` === key && d.error !== undefined)
+      }
       return !cov.deps.some((d) => `image:${d.image}` === key && (d.error !== undefined || d.counts === undefined))
     case 'changes':
       return false

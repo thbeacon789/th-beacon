@@ -3,6 +3,7 @@
 // reason 一律是固定短句（可含 exit code），不含子行程 stdout／stderr 原文。
 import { spawnSync } from 'node:child_process'
 import { parseOsvImageScan } from '../../../src/core/security/collect/osv.ts'
+import { IMAGE_MISSING_ERROR } from '../../../src/core/security/deps.ts'
 import type { ScanTarget } from '../../../src/core/security/collect/images.ts'
 import type { ImageDeps } from '../../../src/core/security/types.ts'
 
@@ -12,6 +13,8 @@ export interface ImageScanRunner {
 
 const GCLOUD_AUTH_KEYS = ['GOOGLE_APPLICATION_CREDENTIALS']
 const RMI_TIMEOUT_MS = 60 * 1000
+// 倉庫明確回報沒有這個 manifest（registry API 的 MANIFEST_UNKNOWN）。只拿 stderr 做這個固定樣式比對，原文不外傳。
+const MANIFEST_MISSING_RE = /manifest unknown/i
 
 /**
  * 映像檔拉取／掃描子行程的最小環境：不展開 process.env，秘密（BEACON_SECRET、ANTHROPIC_*、OIDC 權杖、GCP_*）不外流。
@@ -38,9 +41,10 @@ export function dockerOsvRunner(opts: { osvBin: string; timeoutMs: number; env: 
     const remaining = (): number => opts.timeoutMs - (Date.now() - start)
     try {
       const pull = spawnSync('docker', ['pull', ref], {
-        env: imageScanEnv(opts.env, 'docker'), encoding: 'utf8', stdio: ['ignore', 'ignore', 'ignore'], timeout: Math.max(1, remaining()),
+        env: imageScanEnv(opts.env, 'docker'), encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'], timeout: Math.max(1, remaining()),
       })
       if (pull.error) return { ok: false, reason: timedOut(pull.error) ? '逾時' : 'docker pull 無法執行' }
+      if (pull.status !== 0 && MANIFEST_MISSING_RE.test(pull.stderr ?? '')) return { ok: false, reason: IMAGE_MISSING_ERROR }
       if (pull.status !== 0) return { ok: false, reason: `docker pull 失敗（exit ${pull.status}）` }
 
       const left = remaining()

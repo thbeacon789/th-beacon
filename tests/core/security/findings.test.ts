@@ -158,6 +158,15 @@ describe('isCovered', () => {
     expect(c(fp, 'deps', cov({ checks: { deps: { status: 'na', summary: '' } } }))).toBe(false)
     expect(c(fp, 'deps', cov({ checks: { deps: ok }, judgedTruncated: true }))).toBe(true)
   })
+  it('deps image-missing：掃描成功或已不在清單才算已檢查；其他原因失敗不算', () => {
+    const counts = { critical: 0, high: 0, moderate: 0, low: 0, unscored: 0 }
+    const warn = { status: 'warn' as const, summary: '' }
+    const fp = 'deps:image-missing:ghcr.io/a/b'
+    const b = (over: object) => ({ image: 'ghcr.io/a/b', digest: null, containers: ['b'], ...over })
+    expect(c(fp, 'deps', cov({ checks: { deps: warn }, deps: [b({ counts, packages: [] })] }))).toBe(true)
+    expect(c(fp, 'deps', cov({ checks: { deps: warn }, deps: [] }))).toBe(true)
+    expect(c(fp, 'deps', cov({ checks: { deps: warn }, deps: [b({ error: '逾時' })] }))).toBe(false)
+  })
   it('deps：掃描失敗的映像檔不算已檢查；成功後才算；已不在清單視為已檢查', () => {
     const counts = { critical: 0, high: 1, moderate: 0, low: 0, unscored: 0 }
     const A = { image: 'ghcr.io/a/a', digest: null, containers: ['a'], counts, packages: [] }

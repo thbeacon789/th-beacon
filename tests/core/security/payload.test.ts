@@ -68,6 +68,13 @@ describe('parseSecurityScanPayload', () => {
     }
   })
 
+  it('deps 發現的 key 接受 image-missing:<repository>', () => {
+    const p = validVm()
+    ;(p.findings as any[])[0] = { ...(p.findings as any[])[0], check: 'deps', key: 'image-missing:reg.io/p/app' }
+    const r = parseSecurityScanPayload(p, now)
+    expect(r.ok && r.value.findings[0]).toMatchObject({ key: 'image-missing:reg.io/p/app' })
+    expect(r.ok && r.value.findings[0].keyFallback).not.toBe(true)
+  })
   it('exposure html：布林保留、缺省無此欄、非布林 422', () => {
     const withHtml = (v: unknown) => {
       const p = validVm()
@@ -373,7 +380,7 @@ describe('parseSecurityScanPayload deps', () => {
     expect(ok.ok && 'keyFallback' in ok.value.findings[0]).toBe(false)
     expect(errs(f('cert', 'x')).join()).toContain('findings[0].check')
   })
-  it.each([['缺 image: 前綴', 'registry.test/app'], ['含空白', 'image:a b'], ['空 key', ''], ['超長', 'image:' + 'a'.repeat(305)], ['非字串', 5]])(
+  it.each([['缺 image: 前綴', 'registry.test/app'], ['含空白', 'image:a b'], ['空 key', ''], ['超長', 'image:' + 'a'.repeat(315)], ['非字串', 5]])(
     'deps finding key %s 退回 fallback',
     (_n, key) => {
       const r = parseSecurityScanPayload({ ...validVm(), findings: [{ check: 'deps', key, severity: 'high', title: 't', recommendation: 'r' }] }, now)

@@ -5,6 +5,9 @@ import type { CheckStatus, Evaluation, Finding, ImageDeps } from './types.ts'
 
 const MAX_NAMED = 3
 const RECOMMENDATION = '升級映像檔內受影響的套件或基礎映像檔後重建部署'
+/** 掃描端在倉庫明確回報「沒有這個版本」時填入 ImageDeps.error 的固定字串；據此另出一筆發現 */
+export const IMAGE_MISSING_ERROR = '映像檔版本已不在倉庫'
+const MISSING_RECOMMENDATION = '重新部署該服務，讓容器換到倉庫現存的版本；並確認舊版本為何在換版前被移除'
 
 type DepsInput = { images: ImageDeps[] } | { failed: true } | { none: true }
 
@@ -20,10 +23,12 @@ export function evaluateDeps(input: DepsInput): Evaluation {
   const critical = images.reduce((n, i) => n + (i.counts?.critical ?? 0), 0)
   const high = images.reduce((n, i) => n + (i.counts?.high ?? 0), 0)
   const flagged = images.filter((i) => (i.counts?.critical ?? 0) > 0 || (i.counts?.high ?? 0) > 0)
+  const missing = images.filter((i) => i.error === IMAGE_MISSING_ERROR)
 
   let status: CheckStatus = 'ok'
   if (images.some((i) => (i.counts?.critical ?? 0) > 0)) status = 'bad'
   else if (high > 0) status = 'warn'
+  else if (missing.length > 0) status = 'warn' // 正式機跑著拿不回來的版本：無法重建、也無法掃漏洞
   else if (scanFailed > 0) status = 'unknown'
 
   const findings: Finding[] = []
@@ -38,6 +43,10 @@ export function evaluateDeps(input: DepsInput): Evaluation {
   }
   // critical 的排前面（穩定排序，同級維持輸入順序）
   findings.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'high' ? -1 : 1))
+  for (const i of missing) {
+    const title = truncateToUtf16Length(`映像檔 ${i.image} 執行中的版本已不在倉庫（容器 ${i.containers.join('、')}）`, MAX_TITLE)
+    findings.push({ check: 'deps', key: `image-missing:${i.image}`, severity: 'medium', title, recommendation: MISSING_RECOMMENDATION })
+  }
 
   return { check: { status, summary: buildSummary(images.length, critical, high, flagged, scanFailed) }, findings }
 }

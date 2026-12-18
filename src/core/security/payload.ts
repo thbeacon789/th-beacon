@@ -15,8 +15,8 @@ const MAX_DEP_CONTAINERS = 50
 const MAX_DEP_IDS_PER_PACKAGE = 5
 const MAX_DEP_FIELD = 300
 // 映像檔 repository 可含底線（Docker 允許），缺了它會讓整份快照被拒
-const DEP_KEY_RE = /^image:[A-Za-z0-9][A-Za-z0-9_./:-]*$/
-const MAX_DEP_KEY = 310
+const DEP_KEY_RE = /^image(-missing)?:[A-Za-z0-9][A-Za-z0-9_./:-]*$/
+const MAX_DEP_KEY = 320
 const DEP_IMAGE_RE = /^[A-Za-z0-9][A-Za-z0-9_./:-]*$/
 const DEP_CONTAINER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/
 const DIGEST_RE = /^sha256:[a-f0-9]{64}$/

@@ -4,6 +4,7 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { dockerOsvRunner, imageScanEnv, scanImages, type ImageScanRunner } from '../../scripts/security/lib/image-scan'
 import type { ScanTarget } from '@/core/security/collect/images'
+import { IMAGE_MISSING_ERROR } from '@/core/security/deps'
 
 const FX = path.join(__dirname, '../core/security/collect/fixtures')
 const caddy = JSON.parse(fs.readFileSync(path.join(FX, 'osv-caddy.json'), 'utf8'))
@@ -76,6 +77,26 @@ describe('imageScanEnv', () => {
 
   it('來源缺值就不帶該鍵', () => {
     expect(imageScanEnv({ PATH: '/bin' }, 'docker')).toEqual({ PATH: '/bin' })
+  })
+})
+
+describe('dockerOsvRunner：docker pull 失敗的原因', () => {
+  const runWith = (script: string) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dockerbin-'))
+    try {
+      fs.writeFileSync(path.join(dir, 'docker'), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+      const run = dockerOsvRunner({ osvBin: 'osv-scanner', timeoutMs: 10_000, env: { PATH: `${dir}:/usr/bin:/bin` } })
+      return scanImages([target('a/a', 'a')], run)[0].error
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  it('倉庫回 manifest unknown：固定回報「映像檔版本已不在倉庫」，不帶 stderr 原文', () => {
+    expect(runWith('echo "Error response from daemon: manifest for a/a@sha256:x not found: manifest unknown: Requested entity was not found." >&2; exit 1'))
+      .toBe(IMAGE_MISSING_ERROR)
+  })
+  it('其他失敗（如權限不足）維持原本的訊息', () => {
+    expect(runWith('echo "denied: Permission denied" >&2; exit 1')).toBe('docker pull 失敗（exit 1）')
   })
 })
 

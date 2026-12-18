@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { evaluateDeps } from '@/core/security/deps'
+import { evaluateDeps, IMAGE_MISSING_ERROR } from '@/core/security/deps'
 import { MAX_SUMMARY, MAX_TITLE } from '@/core/security/constants'
 import type { ImageDeps, DepCounts } from '@/core/security/types'
 
@@ -21,6 +21,25 @@ describe('evaluateDeps', () => {
   it('只有 moderate／low／unscored → ok；空清單 → na', () => {
     expect(evaluateDeps({ images: [img('a/app', { moderate: 1, low: 2, unscored: 3 })] }).check.status).toBe('ok')
     expect(evaluateDeps({ images: [] }).check.status).toBe('na')
+  })
+  it('執行中的版本已不在倉庫：各出一筆 medium 發現，狀態至少 warn', () => {
+    const missing: ImageDeps = { image: 'reg.io/p/backend/app', digest: 'sha256:a', containers: ['api', 'worker'], error: IMAGE_MISSING_ERROR }
+    const r = evaluateDeps({ images: [img('a/app', { moderate: 1 }), missing] })
+    expect(r.check.status).toBe('warn')
+    expect(r.check.summary).toContain('1 個未能掃描')
+    expect(r.findings).toEqual([{
+      check: 'deps',
+      key: 'image-missing:reg.io/p/backend/app',
+      severity: 'medium',
+      title: '映像檔 reg.io/p/backend/app 執行中的版本已不在倉庫（容器 api、worker）',
+      recommendation: '重新部署該服務，讓容器換到倉庫現存的版本；並確認舊版本為何在換版前被移除',
+    }])
+    // 有 critical 時仍是 bad，漏洞發現排在前面
+    const bad = evaluateDeps({ images: [missing, img('a/app', { critical: 1 })] })
+    expect(bad.check.status).toBe('bad')
+    expect(bad.findings.map((f) => f.key)).toEqual(['image:a/app', 'image-missing:reg.io/p/backend/app'])
+    // 其他原因的掃描失敗不出這筆發現
+    expect(evaluateDeps({ images: [failed('b/x')] }).findings).toEqual([])
   })
   it('none → na；failed → unknown 並說明', () => {
     expect(evaluateDeps({ none: true }).check.status).toBe('na')
