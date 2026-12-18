@@ -33,15 +33,15 @@ describe('evaluateCert', () => {
   it('空陣列回 unknown', () => {
     expect(evaluateCert([], now)).toEqual({ check: { status: 'unknown', summary: '未檢查' }, findings: [] })
   })
-  it('憑證剩 13 天為 bad、14 天為 warn、29 天為 warn、30 天為 ok', () => {
+  it('憑證剩 6 天為 bad、7 天為 warn、13 天為 warn、14 天為 ok', () => {
     const at = (d: number) => evaluateCert([{ domain: 'a.com', notAfter: inDays(d) }], now)
-    expect(at(13).check.status).toBe('bad')
-    expect(at(13).findings[0].severity).toBe('high')
-    expect(at(14).check.status).toBe('warn')
-    expect(at(14).findings[0].severity).toBe('medium')
-    expect(at(29).check.status).toBe('warn')
-    expect(at(30).check).toEqual({ status: 'ok', summary: '剩 30 天' })
-    expect(at(30).findings).toEqual([])
+    expect(at(6).check.status).toBe('bad')
+    expect(at(6).findings[0].severity).toBe('high')
+    expect(at(7).check.status).toBe('warn')
+    expect(at(7).findings[0].severity).toBe('medium')
+    expect(at(13).check.status).toBe('warn')
+    expect(at(14).check).toEqual({ status: 'ok', summary: '剩 14 天' })
+    expect(at(14).findings).toEqual([])
     expect(at(13).check.summary).toBe('剩 13 天')
     expect(at(13).findings[0].title).toBe('a.com 的 SSL 憑證剩 13 天到期')
     expect(at(13).findings[0].recommendation).toBe('更新憑證，並確認自動續期是否正常')

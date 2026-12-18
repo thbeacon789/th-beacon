@@ -7,8 +7,10 @@ export const LOG_SPIKE_RATIO = 5
 export const LOG_SPIKE_MIN_EXCESS = { vm: 2000, hosted: 500 } as const
 export const LOG_BASELINE_MIN_SCANS = 3
 export const BASELINE_WINDOW_DAYS = 7
-export const CERT_WARN_DAYS = 30
-export const CERT_BAD_DAYS = 14
+// 憑證門檻刻意低於自動續期的時間點（Let's Encrypt 90 天憑證約在剩 30 天時續期）：
+// 只有續期逾期才報，避免每個網域每 90 天固定誤報一次。改用手動更新的長效憑證時需另設門檻。
+export const CERT_WARN_DAYS = 14
+export const CERT_BAD_DAYS = 7
 export const STALE_AFTER_HOURS = 30
 export const RETENTION_DAYS = 90
 export const MAX_SCAN_AGE_HOURS = 2
