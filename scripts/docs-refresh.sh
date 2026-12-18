@@ -14,9 +14,13 @@
 #   DOCS_REFRESH_WINDOW_DAYS（8）、DOCS_REFRESH_MAX_FILES（40）、DOCS_REFRESH_MAX_LINES（1500）、DOCS_REFRESH_MAX_REMOVALS（80）、
 #   DOCS_REFRESH_ARCHIVE_DIRS（空白分隔的封存目錄前綴，預設 docs/archive/）、DOCS_REFRESH_DRY_RUN、
 #   DOCS_REFRESH_APP_SLUG（commit 作者，預設 github-actions）、DOCS_REFRESH_APP_USER_ID（選填，組 noreply email）、
-#   DOCS_REFRESH_LOCAL_AUTH（=1 不走 WIF，改用本機已登入的 claude 憑證，僅供本機驗收，CI 不設）。
+#   DOCS_REFRESH_LOCAL_AUTH（=1 不走 WIF，改用本機已登入的 claude 憑證，僅供本機驗收，CI 不設）、
+#   DOCS_REFRESH_BODY_OUT（乾跑時把 PR 描述寫到此路徑，供本機閱讀）。
+#   DOCS_REFRESH_DRY_RUN：空字串、0、false、no（不分大小寫）視為關閉，其餘皆為開啟。乾跑只 commit 到本機分支，不 push、不開 PR。
 #
 # 結束狀態（stdout 結尾三行 STATUS=／COST_USD=／SUMMARY=）：pr_opened|no_change|skipped|failed（乾跑為 ready）。
+#   pr_opened 時 SUMMARY 為 PR 網址。有設 GITHUB_STEP_SUMMARY 時，另寫入狀態與費用（pr_opened／ready 再附 PR 描述全文）。
+#   commit 之後（push、開 PR）失敗＝failed，並丟棄本機分支回到 BASE_BRANCH；已 push 的遠端分支保留，下次執行會 force push 覆蓋。
 # 一律 exit 0（參數或必要 env 錯誤為 exit 2）。
 # 跳過（skipped，不呼叫模型）：分支 beacon/docs-refresh 已有 open PR、查詢 PR 失敗、incremental 視窗內無 commit。
 # 絕不使用 ANTHROPIC_API_KEY；GH_TOKEN 不傳給 agent。
@@ -79,6 +83,7 @@ JWT_REFRESH_SEC="$(pos_or "${DOCS_REFRESH_JWT_REFRESH_SEC:-}" 240)"
 STATUS=""
 SUMMARY=""
 COST_USD=""
+PR_BODY_FILE="" # PR 描述檔（路徑；組好之後才有，terminal 寫 step summary 時使用）
 RESULT_JSON=""   # agent 結構化結果檔（路徑）
 CHANGED_FILES="" # 越界檢查通過後：已 staged 的變更清單項數（A／M／D／R 各算一項）
 REMOVED_COUNT="" # 刪除（D）與原樣搬移（R100）的檔數
@@ -125,11 +130,23 @@ clip() { # $1=上限 $2=文字
     }'
 }
 
-# 終態：印結果並結束（一律 exit 0）
+# 寫進 markdown（step summary）前的中和：單行化、@ 與 < 後插入零寬空格
+md_safe() { san "$1" | perl -CS -pe 's/@/@\x{200B}/g; s/</<\x{200B}/g'; }
+
+# 終態：印結果並結束（一律 exit 0）。有設 GITHUB_STEP_SUMMARY 時，所有結束路徑都在這裡寫入。
 terminal() { # $1=STATUS $2=SUMMARY
   STATUS="$1"
   SUMMARY="$2"
   echo "docs-refresh: $(san "$SUMMARY")"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    {
+      printf '## docs-refresh\n\n- 狀態：`%s`\n- 費用：US$%s\n- 摘要：%s\n' "$STATUS" "$(san "${COST_USD:-?}")" "$(md_safe "$SUMMARY")"
+      case "$STATUS" in
+        pr_opened|ready)
+          if [ -n "$PR_BODY_FILE" ] && [ -f "$PR_BODY_FILE" ]; then printf '\n---\n\n'; cat "$PR_BODY_FILE"; fi ;;
+      esac
+    } >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+  fi
   echo "STATUS=$STATUS"
   echo "COST_USD=$(san "$COST_USD")"
   echo "SUMMARY=$(san "$SUMMARY")"
@@ -754,6 +771,195 @@ awk '!seen[$0]++' "$DANGLING" | head -n 50 >"$DANGLING.tmp" && mv -f "$DANGLING.
 while IFS= read -r dl; do echo "docs-refresh: dangling reference: $(san "$dl")"; done <"$DANGLING"
 echo "docs-refresh: $CONTENT_FILES content file(s), $LINE_COUNT line(s), $REMOVED_COUNT removal(s) passed boundary check"
 
-# ---------- commit／push／開 PR（Task 3 實作）----------
-# TASK3-PLACEHOLDER：Task 3 以 commit／push／開 PR 取代下一行；此時變更已 staged 在 $BRANCH
-terminal failed "commit not implemented (Task 3): $CHANGED_FILES change(s) staged on $BRANCH"
+
+# ---------- PR 標題、commit 訊息、描述 ----------
+# 標題日期用 UTC+8（排程在台灣週一早上跑）
+TODAY="$(perl -MPOSIX=strftime -e 'print strftime("%Y-%m-%d", gmtime(time + 8 * 3600))')"
+PR_TITLE="docs: 文件例行更新（${TODAY}）"
+RUN_SAFE="$(clip 300 "$RUN_URL")"
+RUN_SAFE="${RUN_SAFE//@/}"
+RUN_SAFE="${RUN_SAFE//</}"
+
+# PR 描述由本腳本輸出固定的七個段落。agent 的文字一律經 oneline（單行化、去控制字元）→ clip（限長）→ neut（中和 & @ < |），
+# 只出現在表格儲存格或清單項目內；多行的 summary 以引用區塊呈現（每行加 "> "），因此沒有任何一行能以 "#" 開頭而偽造標題。
+cat >"$WORK/build-body.pl" <<'PERL_EOF'
+use strict; use warnings; use utf8;
+use JSON::PP;
+use Encode qw(decode);
+binmode(STDOUT, ':encoding(UTF-8)');
+my $LIMIT = 50;
+my %e;
+for my $k (qw(BODY_RESULT BODY_DANGLING BODY_MODE BODY_MODEL BODY_COST BODY_RUN_URL)) {
+  my $v = defined $ENV{$k} ? $ENV{$k} : '';
+  $e{$k} = decode('UTF-8', $v);
+}
+open(my $fh, '<:raw', $e{BODY_RESULT}) or die "cannot read result";
+my $raw = do { local $/; <$fh> };
+close $fh;
+my $d = JSON::PP->new->utf8->decode($raw);
+
+sub u16len { my $n = 0; $n += (ord($_) > 0xFFFF ? 2 : 1) for split //, $_[0]; return $n }
+sub clip {
+  my ($s, $max) = @_;
+  return $s if u16len($s) <= $max;
+  my ($o, $c) = ('', 0);
+  for my $ch (split //, $s) { my $w = ord($ch) > 0xFFFF ? 2 : 1; last if $c + $w > $max - 1; $o .= $ch; $c += $w }
+  return $o . "\x{2026}";
+}
+sub oneline {
+  my $s = defined $_[0] ? "$_[0]" : '';
+  $s =~ s/[\x00-\x1f\x7f-\x9f\x{2028}\x{2029}]+/ /g;
+  1 while $s =~ s/::/: :/;
+  $s =~ s/^ +//; $s =~ s/ +$//;
+  return $s;
+}
+sub neut {
+  my $s = shift;
+  $s =~ s/&/&amp;/g; $s =~ s/\@/\@\x{200B}/g; $s =~ s/</&lt;/g; $s =~ s/\|/&#124;/g;
+  return $s;
+}
+sub cell { return neut(clip(oneline($_[0]), 300)) }
+sub quote {
+  my ($s, $max) = @_;
+  $s = '' unless defined $s;
+  $s =~ s/\r\n?/\n/g;
+  $s =~ s/[\x00-\x09\x0b-\x1f\x7f-\x9f\x{2028}\x{2029}]/ /g;
+  1 while $s =~ s/::/: :/;
+  $s =~ s/^\s+//; $s =~ s/\s+$//;
+  return '無' if $s eq '';
+  $s = clip($s, $max);
+  $s =~ s/&/&amp;/g; $s =~ s/\@/\@\x{200B}/g; $s =~ s/</&lt;/g;
+  return join("\n", map { "> $_" } split(/\n/, $s, -1));
+}
+# 回傳 (前 $LIMIT 筆, 超出的筆數)
+sub capped { my @x = @{ $_[0] }; my $extra = @x > $LIMIT ? @x - $LIMIT : 0; splice(@x, $LIMIT) if $extra; return (\@x, $extra) }
+sub more { return $_[0] ? ("", "（僅列前 $LIMIT 筆，另有 $_[0] 筆未列出）") : () }
+
+my @o;
+push @o, '`CLAUDE.md`／`AGENTS.md` 的修改請當成程式碼審核。', '';
+push @o, '## 摘要', '', quote($d->{summary}, 2000), '';
+
+push @o, '## 修改', '';
+my ($ch, $chx) = capped($d->{changes});
+if (@$ch) {
+  push @o, '| 檔案 | 內容 | 依據 |', '|---|---|---|';
+  push @o, '| ' . join(' | ', cell($_->{file}), cell($_->{what}), cell($_->{evidence})) . ' |' for @$ch;
+  push @o, more($chx);
+} else { push @o, '無' }
+push @o, '';
+
+push @o, '## 刪除', '';
+my ($de, $dex) = capped($d->{deletes});
+if (@$de) { push @o, '- ' . cell($_->{file}) . '：' . cell($_->{reason}) for @$de; push @o, more($dex) } else { push @o, '無' }
+push @o, '';
+
+push @o, '## 歸檔', '';
+my ($mo, $mox) = capped($d->{moves});
+if (@$mo) { push @o, '- ' . cell($_->{from}) . ' → ' . cell($_->{to}) . '：' . cell($_->{reason}) for @$mo; push @o, more($mox) } else { push @o, '無' }
+push @o, '';
+
+push @o, '## 需人工確認', '';
+my ($nh, $nhx) = capped($d->{needsHuman});
+if (@$nh) { push @o, '- ' . cell($_->{file}) . '：' . cell($_->{question}) for @$nh; push @o, more($nhx) } else { push @o, '無' }
+push @o, '';
+
+push @o, '## 殘留引用', '';
+my @dang;
+if (open(my $df, '<:encoding(UTF-8)', $e{BODY_DANGLING})) {
+  while (my $l = <$df>) {
+    chomp $l;
+    $l = oneline($l); $l =~ s/`//g;
+    next if $l eq '';
+    push @dang, '- `' . clip($l, 200) . '`';
+    last if @dang >= 50;
+  }
+}
+if (@dang) { push @o, '被刪除或搬移的檔案在下列位置仍被引用，請確認連結：', '', @dang } else { push @o, '無' }
+push @o, '';
+
+push @o, '## 執行資訊', '';
+my $cost = $e{BODY_COST} ne '' ? 'US$' . cell($e{BODY_COST}) : '未知';
+push @o, '- 模式：' . cell($e{BODY_MODE}), '- 模型：' . cell($e{BODY_MODEL}), "- 費用：$cost", '- run：' . cell($e{BODY_RUN_URL});
+
+my $body = join("\n", @o) . "\n";
+# GitHub 描述上限 65536 字元
+$body = substr($body, 0, 60000) . "\n\n…（描述過長，已截斷）\n" if length($body) > 60000;
+print $body;
+PERL_EOF
+PR_BODY_FILE="$WORK/pr-body.md"
+BODY_RESULT="$RESULT_JSON" BODY_DANGLING="$DANGLING" BODY_MODE="$MODE" BODY_MODEL="$MODEL" BODY_COST="${COST_USD:-}" BODY_RUN_URL="$RUN_URL" \
+  perl "$WORK/build-body.pl" >"$PR_BODY_FILE" 2>"$WORK/build-body.err" \
+  || { PR_BODY_FILE=""; bail failed "cannot build PR description"; }
+
+# ---------- commit ----------
+SLUG="$APP_SLUG"
+case "$SLUG" in ''|*[!A-Za-z0-9-]*) SLUG="github-actions" ;; esac
+case "$APP_USER_ID" in
+  ''|*[!0-9]*) COMMIT_EMAIL="${SLUG}[bot]@users.noreply.github.com" ;;
+  *) COMMIT_EMAIL="${APP_USER_ID}+${SLUG}[bot]@users.noreply.github.com" ;;
+esac
+head_still_ok() { [ "$(g symbolic-ref HEAD 2>/dev/null)" = "refs/heads/$BRANCH" ]; }
+if ! head_still_ok || [ "$(g rev-parse HEAD 2>/dev/null)" != "$HEAD_BEFORE" ]; then
+  bail failed "HEAD changed before commit"
+fi
+g -c "user.name=${SLUG}[bot]" -c "user.email=$COMMIT_EMAIL" -c commit.gpgsign=false \
+  commit -q -m "$PR_TITLE" -m "由 th-beacon docs-refresh 產生：$RUN_SAFE" >/dev/null 2>"$WORK/commit.err" \
+  || bail failed "git commit failed"
+# commit 後：仍在該分支，且新 commit 的唯一父 commit 就是 agent 執行前記下的 sha
+NEW_PARENTS="$(g rev-list --parents -n 1 HEAD 2>/dev/null)"
+if ! head_still_ok || [ "$(printf '%s' "$NEW_PARENTS" | awk '{ print NF }')" != "2" ] \
+  || [ "$(printf '%s' "$NEW_PARENTS" | awk '{ print $2 }')" != "$HEAD_BEFORE" ]; then
+  bail failed "commit parent mismatch, not pushed"
+fi
+echo "docs-refresh: committed on $BRANCH"
+
+# ---------- 乾跑：commit 留在本機分支，不切回原分支，驗收者可直接 git diff $BASE_BRANCH...$BRANCH ----------
+case "$(printf '%s' "$DRY_RUN" | tr '[:upper:]' '[:lower:]')" in ''|0|false|no) DRY_RUN="" ;; esac
+if [ -n "$DRY_RUN" ]; then
+  if [ -n "${DOCS_REFRESH_BODY_OUT:-}" ]; then
+    cp "$PR_BODY_FILE" "$DOCS_REFRESH_BODY_OUT" 2>/dev/null || echo "docs-refresh: warning: cannot write DOCS_REFRESH_BODY_OUT"
+  fi
+  terminal ready "乾跑：已 commit 到本機分支 $BRANCH（未 push、未開 PR），可用 git diff ${BASE_BRANCH}...${BRANCH} 檢視"
+fi
+
+# ---------- push（強制推：覆蓋遠端殘留的同名舊分支；走到這裡代表該分支沒有 open PR）----------
+if ! g_push push --force -q origin "HEAD:refs/heads/$BRANCH" >"$WORK/push.out" 2>&1; then
+  head -n 20 "$WORK/push.out" | sed 's/^/| /'
+  bail failed "git push failed"
+fi
+
+# ---------- 開 PR ----------
+PR_OUT="$WORK/pr-create.out"
+# gh 也隔絕全域／系統 git 設定（它只需要 GH_TOKEN 與 repo 的 remote）
+gh_create() { # $@=額外旗標
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 gh pr create ${GITHUB_REPOSITORY:+--repo "$GITHUB_REPOSITORY"} \
+    --base "$BASE_BRANCH" --head "$BRANCH" --title "$PR_TITLE" --body-file "$PR_BODY_FILE" "$@" >"$PR_OUT" 2>"$WORK/pr-create.err"
+}
+pr_url_from() { # stdin → 最後一個符合白名單的網址
+  grep -E '^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$' | tail -n 1
+}
+REVIEWER="${DOCS_REFRESH_REVIEWER:-}"
+CREATED=""
+if [ -n "$REVIEWER" ] && gh_create --reviewer "$REVIEWER"; then
+  CREATED=1
+elif gh_create; then # 未指定 reviewer，或指派失敗 → 不帶 --reviewer 重試一次
+  CREATED=1
+fi
+if [ -n "$CREATED" ]; then
+  PR_URL="$(pr_url_from <"$PR_OUT")"
+else
+  # 第一次可能其實已建好 PR、只是指派 reviewer 失敗。只認「本次推送的 commit、同 repo、base 相符」的 open PR。
+  PR_URL="$(gh pr list ${GITHUB_REPOSITORY:+--repo "$GITHUB_REPOSITORY"} --head "$BRANCH" --state open --json url,headRefOid,baseRefName,isCrossRepository 2>/dev/null \
+    | jq -r --arg sha "$(g rev-parse HEAD 2>/dev/null)" --arg base "$BASE_BRANCH" \
+      '[.[] | select(.headRefOid == $sha and .baseRefName == $base and (.isCrossRepository | not)) | .url][0] // empty' 2>/dev/null \
+    | pr_url_from)"
+fi
+if [ -z "$PR_URL" ]; then
+  head -n 5 "$WORK/pr-create.err" 2>/dev/null | sed 's/^/| /'
+  if [ -n "$CREATED" ]; then
+    bail failed "分支已推送（${BRANCH}），PR 已建立但無法取得其網址，請到 GitHub 確認"
+  fi
+  bail failed "分支已推送（${BRANCH}），但 gh pr create 失敗；遠端分支保留，下次執行會覆蓋，也可手動開 PR"
+fi
+echo "docs-refresh: PR opened $PR_URL"
+terminal pr_opened "$PR_URL"

@@ -47,8 +47,9 @@ const agentOut = (o: Out = {}, top: Record<string, unknown> = {}) => ({
 })
 const del = (...files: string[]) => files.map((file) => ({ file, reason: 'r' }))
 const mv = (from: string, to: string) => ({ from, to, reason: 'r' })
-// Task 3 實作 commit 前，成功路徑止於此佔位訊息
-const REACHED_COMMIT = 'commit not implemented'
+const PR_URL = 'https://github.com/o/r/pull/9'
+// PR 標題的日期為 UTC+8
+const taipeiToday = () => new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10)
 
 // 假 claude 的劇本（沿用 ai-fix 測試的 Plan 格式；Task 2、3 會擴充使用）
 interface Plan {
@@ -87,7 +88,8 @@ process.stdin.on('end', () => {
 })
 `
 
-// 假 gh：記錄每次呼叫；`pr list` 回 gh-open-prs.json（預設 []），有 gh-fail-list 旗標檔時失敗
+// 假 gh：記錄每次呼叫；`pr list` 回 gh-open-prs.json（預設 []），有 gh-fail-list 旗標檔時失敗；
+// `pr create` 記錄 --body-file 內容到 pr-body.md，gh-fail-create 旗標檔時失敗，gh-fail-reviewer 旗標檔時帶 --reviewer 就失敗
 const fakeGhSource = (recDir: string) => `#!/usr/bin/env node
 const fs = require('fs'), path = require('path')
 const rec = ${JSON.stringify(recDir)}
@@ -98,6 +100,9 @@ if (a[0] === 'pr' && a[1] === 'list') {
   if (has('gh-fail-list')) { process.stderr.write('boom\\n'); process.exit(1) }
   process.stdout.write(has('gh-open-prs.json') ? fs.readFileSync(path.join(rec, 'gh-open-prs.json'), 'utf8') : '[]')
 } else if (a[0] === 'pr' && a[1] === 'create') {
+  const i = a.indexOf('--body-file')
+  if (i >= 0) fs.writeFileSync(path.join(rec, 'pr-body.md'), fs.readFileSync(a[i + 1], 'utf8'))
+  if (has('gh-fail-create') || (has('gh-fail-reviewer') && a.includes('--reviewer'))) { process.stderr.write('create boom\\n'); process.exit(1) }
   process.stdout.write('https://github.com/o/r/pull/9\\n')
 }
 `
@@ -192,22 +197,23 @@ describe('docs-refresh.sh', () => {
     expect(sh(repo, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('main')
     expect(sh(repo, 'branch', '--list', 'beacon/docs-refresh').trim()).toBe('')
   }
+  /** 本次 commit 相對 agent 執行前的變更清單（commit 已建立，故比對 HEAD~1..HEAD）。 */
   const staged = () =>
-    sh(repo, '-c', 'core.quotepath=false', 'diff', '--cached', '--name-status', '-M', 'HEAD')
+    sh(repo, '-c', 'core.quotepath=false', 'diff', '--name-status', '-M', 'HEAD~1', 'HEAD')
       .split('\n')
       .filter(Boolean)
       .sort()
   const branch = () => sh(repo, 'rev-parse', '--abbrev-ref', 'HEAD').trim()
   const read = (rel: string) => fs.readFileSync(path.join(repo, rel), 'utf8')
-  /** 成功走完 agent、套用與越界檢查，停在 Task 3 的 commit 佔位。 */
+  /** 成功走完 agent、套用、越界檢查、commit、push、開 PR。 */
   const expectPassed = (r: { stdout: string }) => {
-    expect(r.stdout).toContain(REACHED_COMMIT)
+    expect(r.stdout).toContain('STATUS=pr_opened')
     expect(branch()).toBe('beacon/docs-refresh')
   }
   const expectFailed = (r: { stdout: string; status: number | null }, reason?: string) => {
     expect(r.status).toBe(0)
     expect(r.stdout).toContain('STATUS=failed')
-    expect(r.stdout).not.toContain(REACHED_COMMIT)
+    expect(r.stdout).not.toContain('STATUS=pr_opened')
     if (reason) expect(r.stdout).toContain(reason)
     expectRestored()
   }
@@ -539,7 +545,7 @@ describe('docs-refresh.sh', () => {
       expectRestored()
     })
 
-    it('有合法的內容修改 → 停在 commit 佔位，變更已 staged 在 beacon/docs-refresh', async () => {
+    it('有合法的內容修改 → commit 在 beacon/docs-refresh 並開 PR', async () => {
       const r = await run('full', {}, { writes: { 'README.md': '# demo\nnew line\n' }, stdout: agentOut({ summary: '更新 README' }) })
       expectPassed(r)
       expect(staged()).toEqual(['M\tREADME.md'])
@@ -877,7 +883,8 @@ describe('docs-refresh.sh', () => {
       const r = await run('full', {}, { stdout: agentOut({ deletes: del('docs/legacy.md') }) })
       expectPassed(r)
       expect(r.stdout).toContain('dangling reference: docs/guide.md:2')
-      expect(r.stdout).not.toContain('STATUS=pr_opened')
+      expect(r.stdout).toContain('STATUS=pr_opened')
+      expect(readRec('pr-body.md')).toMatch(/## 殘留引用\n\n[^#]*- `docs\/guide\.md:2`/)
     })
 
     it('沒有殘留引用時不輸出 dangling', async () => {
@@ -890,6 +897,296 @@ describe('docs-refresh.sh', () => {
       const r = await run('full', {}, { stdout: agentOut({ moves: [mv('docs/legacy.md', 'docs/archive/legacy.md')] }) })
       expectPassed(r)
       expect(r.stdout).toContain('dangling reference: docs/guide.md:2')
+    })
+  })
+
+  describe('commit、push、開 PR 與輸出', () => {
+    const HEADINGS = ['## 摘要', '## 修改', '## 刪除', '## 歸檔', '## 需人工確認', '## 殘留引用', '## 執行資訊']
+    const body = () => readRec('pr-body.md')
+    const headings = () => body().split('\n').filter((l) => /^#{1,6} /.test(l))
+    const edit = { 'README.md': '# demo\nnew line\n' }
+    const createCall = (r: { ghCalls: string[][] }) => r.ghCalls.find((c) => c[0] === 'pr' && c[1] === 'create')!
+    const flag = (c: string[], f: string) => c[c.indexOf(f) + 1]
+    const remoteBranches = () => sh(origin, 'branch', '--list').replace(/\*/g, '').split('\n').map((l) => l.trim()).filter(Boolean)
+
+    it('正常流程 → STATUS=pr_opened，SUMMARY 為 PR 網址，remote 有 beacon/docs-refresh 分支且只有一個 commit', async () => {
+      const r = await run('full', {}, { writes: edit, stdout: agentOut({ summary: '更新 README' }) })
+      expect(r.status).toBe(0)
+      expect(r.stdout).toContain('STATUS=pr_opened')
+      expect(r.stdout).toContain(`SUMMARY=${PR_URL}`)
+      expect(r.stdout).toContain('COST_USD=0.42')
+      expect(remoteBranches()).toContain('beacon/docs-refresh')
+      expect(sh(origin, 'rev-list', '--count', 'main..beacon/docs-refresh').trim()).toBe('1')
+      expect(sh(origin, 'rev-parse', 'beacon/docs-refresh')).toBe(sh(repo, 'rev-parse', 'HEAD'))
+      expect(sh(repo, 'status', '--porcelain')).toBe('')
+      const msg = sh(repo, 'log', '-1', '--format=%B')
+      expect(msg).toContain(`docs: 文件例行更新（${taipeiToday()}）`)
+      expect(msg).toContain('由 th-beacon docs-refresh 產生：https://github.com/o/r/actions/runs/1')
+    })
+
+    it('commit 作者為 <slug>[bot] 與 noreply email（有 user id）；預設為 github-actions[bot]', async () => {
+      await run('full', { DOCS_REFRESH_APP_SLUG: 'my-app', DOCS_REFRESH_APP_USER_ID: '12345' }, { writes: edit, stdout: agentOut() })
+      expect(sh(repo, 'log', '-1', '--format=%an <%ae> / %cn <%ce>').trim()).toBe(
+        'my-app[bot] <12345+my-app[bot]@users.noreply.github.com> / my-app[bot] <12345+my-app[bot]@users.noreply.github.com>',
+      )
+      sh(repo, 'switch', '-q', 'main')
+      sh(repo, 'branch', '-q', '-D', 'beacon/docs-refresh')
+      await run('full', {}, { writes: edit, stdout: agentOut() })
+      expect(sh(repo, 'log', '-1', '--format=%an <%ae>').trim()).toBe('github-actions[bot] <github-actions[bot]@users.noreply.github.com>')
+    })
+
+    it('slug 含不合法字元 → 退回 github-actions', async () => {
+      await run('full', { DOCS_REFRESH_APP_SLUG: 'evil\nname>' }, { writes: edit, stdout: agentOut() })
+      expect(sh(repo, 'log', '-1', '--format=%an').trim()).toBe('github-actions[bot]')
+    })
+
+    it('PR 標題為 docs: 文件例行更新（YYYY-MM-DD，UTC+8）', async () => {
+      const r = await run('full', {}, { writes: edit, stdout: agentOut() })
+      expect(flag(createCall(r), '--title')).toBe(`docs: 文件例行更新（${taipeiToday()}）`)
+      expect(flag(createCall(r), '--title')).toMatch(/^docs: 文件例行更新（\d{4}-\d{2}-\d{2}）$/)
+    })
+
+    it('PR base 為 BASE_BRANCH、head 為 beacon/docs-refresh；有設 DOCS_REFRESH_REVIEWER 時帶 --reviewer，沒設則不帶', async () => {
+      const a = await run('full', { DOCS_REFRESH_REVIEWER: 'alice' }, { writes: edit, stdout: agentOut() })
+      expect(flag(createCall(a), '--base')).toBe('main')
+      expect(flag(createCall(a), '--head')).toBe('beacon/docs-refresh')
+      expect(flag(createCall(a), '--reviewer')).toBe('alice')
+      expect(createCall(a)).toContain('--body-file')
+      sh(repo, 'switch', '-q', 'main')
+      sh(repo, 'branch', '-q', '-D', 'beacon/docs-refresh')
+      fs.rmSync(path.join(rec, 'gh.log'))
+      const b = await run('full', {}, { writes: edit, stdout: agentOut() })
+      expect(createCall(b)).not.toContain('--reviewer')
+    })
+
+    it('reviewer 指派失敗 → 不帶 --reviewer 重試，仍為 pr_opened', async () => {
+      fs.writeFileSync(path.join(rec, 'gh-fail-reviewer'), '1')
+      const r = await run('full', { DOCS_REFRESH_REVIEWER: 'alice' }, { writes: edit, stdout: agentOut() })
+      expect(r.stdout).toContain('STATUS=pr_opened')
+      const creates = r.ghCalls.filter((c) => c[0] === 'pr' && c[1] === 'create')
+      expect(creates).toHaveLength(2)
+      expect(creates[1]).not.toContain('--reviewer')
+    })
+
+    it('GH_TOKEN 不出現在 gh 的 argv 與 PR 描述', async () => {
+      const r = await run('full', { DOCS_REFRESH_REVIEWER: 'alice' }, { writes: edit, stdout: agentOut() })
+      expect(JSON.stringify(r.ghCalls)).not.toContain('ghs_SECRET')
+      expect(body()).not.toContain('ghs_SECRET')
+    })
+
+    it('PR 描述含 摘要／修改／刪除／歸檔／需人工確認／殘留引用／執行資訊 七段，順序固定，並有審核提醒', async () => {
+      const r = await run('full', { DOCS_REFRESH_MODEL: 'claude-test-9' }, {
+        writes: edit,
+        stdout: agentOut({
+          summary: '更新 README',
+          changes: [{ file: 'README.md', what: '加一行', evidence: 'src/a.ts:1' }],
+          deletes: del('docs/legacy.md'),
+          moves: [mv('docs/untouched.md', 'docs/archive/untouched.md')],
+          needsHuman: [{ file: 'docs/guide.md', question: '還需要嗎？' }],
+        }),
+      })
+      expect(r.stdout).toContain('STATUS=pr_opened')
+      expect(headings()).toEqual(HEADINGS)
+      const b = body()
+      expect(b.split('\n')[0]).toBe('`CLAUDE.md`／`AGENTS.md` 的修改請當成程式碼審核。')
+      expect(b).toContain('| 檔案 | 內容 | 依據 |')
+      expect(b).toContain('| README.md | 加一行 | src/a.ts:1 |')
+      expect(b).toContain('- docs/legacy.md：r')
+      expect(b).toContain('- docs/untouched.md → docs/archive/untouched.md：r')
+      expect(b).toContain('- docs/guide.md：還需要嗎？')
+      expect(b).toContain('- `docs/guide.md:2`') // legacy.md 被 guide.md 引用
+      expect(b).toContain('- 模式：full')
+      expect(b).toContain('- 模型：claude-test-9')
+      expect(b).toContain('- 費用：US$0.42')
+      expect(b).toContain('- run：https://github.com/o/r/actions/runs/1')
+    })
+
+    it('空段落寫「無」', async () => {
+      await run('full', {}, { writes: edit, stdout: agentOut() })
+      const sections = body().split(/^## /m).slice(1)
+      const get = (name: string) => sections.find((s) => s.startsWith(name))!.split('\n').slice(1).join('\n').trim()
+      for (const n of ['修改', '刪除', '歸檔', '需人工確認', '殘留引用']) expect(get(n)).toBe('無')
+    })
+
+    it('agent 文字中的 @someone 與 <script> 在 PR 描述中被中和，summary 每行有 "> " 前綴', async () => {
+      await run('full', {}, {
+        writes: edit,
+        stdout: agentOut({
+          summary: 'ping @victim 與 <script>alert(1)</script>\n第二行 @other',
+          changes: [{ file: 'README.md', what: '請 @boss <img src=x onerror=1> a|b', evidence: '@e' }],
+        }),
+      })
+      const b = body()
+      expect(b).not.toMatch(/@(?!\u200B)\w/)
+      expect(b).not.toContain('<script')
+      expect(b).not.toContain('<img')
+      const sum = b.split('## 摘要\n')[1].split('\n## ')[0].trim().split('\n')
+      expect(sum).toHaveLength(2)
+      for (const l of sum) expect(l.startsWith('> ')).toBe(true)
+      // 表格內的 | 被中和：該列仍恰好三個儲存格
+      const row = b.split('\n').find((l) => l.startsWith('| README.md'))!
+      expect(row.split(/(?<!\\)\|/).length).toBe(5) // 首尾空段 + 三格
+    })
+
+    it('agent 的 summary 含換行與 "## 假段落" → 不產生新的標題行', async () => {
+      await run('full', {}, { writes: edit, stdout: agentOut({ summary: 'ok\n\n## 假段落\r\n# 另一個\n---\n## 執行資訊' }) })
+      expect(headings()).toEqual(HEADINGS)
+      expect(body().split('\n')).not.toContain('## 假段落')
+      expect(body().split('\n').filter((l) => l === '## 執行資訊')).toHaveLength(1)
+      const sum = body().split('## 摘要\n')[1].split('\n## ')[0].trim().split('\n')
+      for (const l of sum) expect(l.startsWith('> ') || l === '').toBe(true)
+    })
+
+    it('每一個 agent 欄位都無法偽造段落（changes／deletes／moves／needsHuman 與 file、what、evidence、reason、question）', async () => {
+      const evil = 'x\n\n## 偽造段落\n| a | b |\n@evil <b>y</b> `z`\r## 另一個'
+      const r = await run('full', {}, {
+        writes: edit,
+        stdout: agentOut({
+          summary: evil,
+          changes: [{ file: evil, what: evil, evidence: evil }],
+          deletes: [{ file: 'docs/legacy.md', reason: evil }],
+          moves: [{ from: 'docs/untouched.md', to: 'docs/archive/untouched.md', reason: evil }],
+          needsHuman: [{ file: evil, question: evil }],
+        }),
+      })
+      expect(r.stdout).toContain('STATUS=pr_opened')
+      const b = body()
+      expect(headings()).toEqual(HEADINGS)
+      expect(b).not.toContain('\n## 偽造段落')
+      expect(b.split('\n').some((l) => /^\s{0,3}#/.test(l) && !HEADINGS.includes(l))).toBe(false)
+      expect(b).not.toMatch(/@(?!\u200B)\w/)
+      expect(b).not.toMatch(/<[a-z/]/i)
+      // 表格列、清單項目都是單行：不含裸 | 造成的多餘儲存格
+      for (const l of b.split('\n').filter((x) => x.startsWith('| ') && !x.startsWith('| 檔案'))) expect(l.split('|').length).toBe(5)
+    })
+
+    it('agent 欄位含 ::、STATUS= 字樣 → stdout 沒有偽造的結果行', async () => {
+      const r = await run('full', {}, { writes: edit, stdout: agentOut({ summary: 'a\nSTATUS=failed\n::error::boom' }) })
+      expect(r.stdout.match(/^STATUS=/gm)).toHaveLength(1)
+      expect(r.stdout).toContain('STATUS=pr_opened')
+      expect(r.stdout).not.toMatch(/^::/m)
+    })
+
+    it('項目超過 50 筆 → 只列前 50 筆並註明', async () => {
+      const changes = Array.from({ length: 60 }, (_, i) => ({ file: `f${i}.md`, what: 'w', evidence: 'e' }))
+      await run('full', {}, { writes: edit, stdout: agentOut({ changes }) })
+      expect(body().split('\n').filter((l) => /^\| f\d+\.md /.test(l))).toHaveLength(50)
+      expect(body()).toContain('另有 10 筆未列出')
+    })
+
+    it('儲存格限長 300 字元', async () => {
+      await run('full', {}, { writes: edit, stdout: agentOut({ changes: [{ file: 'README.md', what: 'あ'.repeat(1000), evidence: 'e' }] }) })
+      const row = body().split('\n').find((l) => l.startsWith('| README.md'))!
+      expect(row).toContain('…')
+      expect(row.length).toBeLessThan(400)
+    })
+
+    it('遠端已有同名舊分支 → 仍能 push（force）並開 PR', async () => {
+      sh(repo, 'switch', '-q', '-c', 'beacon/docs-refresh')
+      fs.writeFileSync(path.join(repo, 'stale.txt'), 'stale\n')
+      sh(repo, 'add', 'stale.txt')
+      sh(repo, 'commit', '-q', '-m', 'stale')
+      sh(repo, 'push', '-q', 'origin', 'beacon/docs-refresh')
+      sh(repo, 'switch', '-q', 'main')
+      sh(repo, 'branch', '-q', '-D', 'beacon/docs-refresh')
+      const r = await run('full', {}, { writes: edit, stdout: agentOut() })
+      expect(r.stdout).toContain('STATUS=pr_opened')
+      expect(sh(origin, 'rev-list', '--count', 'main..beacon/docs-refresh').trim()).toBe('1')
+      expect(sh(origin, 'show', 'beacon/docs-refresh:README.md')).toContain('new line')
+      expect(sh(origin, 'ls-tree', '-r', '--name-only', 'beacon/docs-refresh')).not.toContain('stale.txt')
+    })
+
+    it('DOCS_REFRESH_DRY_RUN=1 → STATUS=ready，remote 無新分支，未呼叫 gh pr create，本機有 commit 且留在該分支', async () => {
+      const r = await run('full', { DOCS_REFRESH_DRY_RUN: '1' }, { writes: edit, stdout: agentOut() })
+      expect(r.status).toBe(0)
+      expect(r.stdout).toContain('STATUS=ready')
+      expect(r.stdout).toContain('beacon/docs-refresh')
+      expect(remoteBranches()).toEqual(['main'])
+      expect(r.ghCalls.some((c) => c[0] === 'pr' && c[1] === 'create')).toBe(false)
+      expect(branch()).toBe('beacon/docs-refresh')
+      expect(sh(repo, 'rev-list', '--count', 'main..beacon/docs-refresh').trim()).toBe('1')
+      expect(sh(repo, 'diff', '--name-only', 'main...beacon/docs-refresh').trim()).toBe('README.md')
+    })
+
+    it.each(['0', 'false', 'FALSE', 'no', ''])('DOCS_REFRESH_DRY_RUN=%j 視為關閉 → 照常開 PR', async (v) => {
+      const r = await run('full', { DOCS_REFRESH_DRY_RUN: v }, { writes: edit, stdout: agentOut() })
+      expect(r.stdout).toContain('STATUS=pr_opened')
+    })
+
+    it('DRY_RUN 且設 DOCS_REFRESH_BODY_OUT → 檔案內容為 PR 描述；沒設則不寫', async () => {
+      const out = path.join(dir, 'body-out.md')
+      const r = await run('full', { DOCS_REFRESH_DRY_RUN: '1', DOCS_REFRESH_BODY_OUT: out }, { writes: edit, stdout: agentOut({ summary: '乾跑摘要' }) })
+      expect(r.stdout).toContain('STATUS=ready')
+      const text = fs.readFileSync(out, 'utf8')
+      expect(text).toContain('> 乾跑摘要')
+      expect(text.split('\n').filter((l) => /^## /.test(l))).toEqual(HEADINGS)
+    })
+
+    it('push 失敗 → failed，本機回到 main 且無殘留分支', async () => {
+      sh(repo, 'remote', 'set-url', 'origin', path.join(dir, 'nonexistent.git'))
+      const r = await run('full', {}, { writes: edit, stdout: agentOut() })
+      expect(r.stdout).toContain('STATUS=failed')
+      expect(r.stdout).toContain('git push failed')
+      expect(r.ghCalls.some((c) => c[0] === 'pr' && c[1] === 'create')).toBe(false)
+      expectRestored()
+      expect(read('README.md')).toBe(RICH['README.md'])
+    })
+
+    it('gh pr create 失敗 → failed，本機回到 main 且無殘留分支；遠端分支保留並在 SUMMARY 說明', async () => {
+      fs.writeFileSync(path.join(rec, 'gh-fail-create'), '1')
+      const r = await run('full', {}, { writes: edit, stdout: agentOut() })
+      expect(r.status).toBe(0)
+      expect(r.stdout).toContain('STATUS=failed')
+      expect(r.stdout).toMatch(/SUMMARY=.*分支已推送.*beacon\/docs-refresh/)
+      expect(remoteBranches()).toContain('beacon/docs-refresh')
+      expectRestored()
+      expect(read('README.md')).toBe(RICH['README.md'])
+    })
+
+    it('GITHUB_STEP_SUMMARY 有設 → pr_opened 時寫入狀態、費用與 PR 描述全文', async () => {
+      const f = path.join(dir, 'step-summary.md')
+      await run('full', { GITHUB_STEP_SUMMARY: f }, { writes: edit, stdout: agentOut({ summary: '步驟摘要' }) })
+      const t = fs.readFileSync(f, 'utf8')
+      expect(t).toContain('pr_opened')
+      expect(t).toContain('US$0.42')
+      expect(t).toContain('> 步驟摘要')
+      expect(t).toContain('## 執行資訊')
+    })
+
+    it('GITHUB_STEP_SUMMARY：非 pr_opened／ready 狀態只寫狀態與摘要，不含描述', async () => {
+      const f = path.join(dir, 'step-summary.md')
+      await run('full', { GITHUB_STEP_SUMMARY: f }, { stdout: agentOut({ summary: '沒事@bob' }) })
+      const t = fs.readFileSync(f, 'utf8')
+      expect(t).toContain('no_change')
+      expect(t).toContain('US$0.42')
+      expect(t).not.toContain('## 執行資訊')
+      expect(t).not.toMatch(/@(?!\u200B)bob/)
+    })
+
+    it('GITHUB_STEP_SUMMARY：前置檢查就失敗的路徑也會寫入', async () => {
+      const f = path.join(dir, 'step-summary.md')
+      fs.writeFileSync(path.join(repo, 'untracked.txt'), 'x')
+      await run('full', { GITHUB_STEP_SUMMARY: f })
+      expect(fs.readFileSync(f, 'utf8')).toContain('failed')
+    })
+
+    it('GITHUB_STEP_SUMMARY：乾跑（ready）也附上 PR 描述', async () => {
+      const f = path.join(dir, 'step-summary.md')
+      await run('full', { GITHUB_STEP_SUMMARY: f, DOCS_REFRESH_DRY_RUN: '1' }, { writes: edit, stdout: agentOut() })
+      const t = fs.readFileSync(f, 'utf8')
+      expect(t).toContain('ready')
+      expect(t).toContain('## 執行資訊')
+    })
+
+    it('COST_USD 取自 agent 輸出的 total_cost_usd', async () => {
+      const r = await run('full', {}, { writes: edit, stdout: agentOut({}, { total_cost_usd: 1.2345 }) })
+      expect(r.stdout).toContain('COST_USD=1.2345')
+      expect(body()).toContain('- 費用：US$1.2345')
+    })
+
+    it('stdout 結尾仍是 STATUS／COST_USD／SUMMARY 三行', async () => {
+      const r = await run('full', {}, { writes: edit, stdout: agentOut() })
+      expect(r.stdout.trimEnd().split('\n').slice(-3).map((l) => l.split('=')[0])).toEqual(['STATUS', 'COST_USD', 'SUMMARY'])
     })
   })
 })
