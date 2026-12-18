@@ -1,0 +1,9 @@
+[
+  {
+    "repo": "trustnel/trustnel",
+    "baseBranch": "main",
+    "service": "trustnel-web",
+    "secretEnv": "BEACON_SECRET_TRUSTNEL_WEB",
+    "archiveDirs": ["docs/superpowers/archive/", "docs/archive/"]
+  }
+]

@@ -92,6 +92,7 @@ th-beacon/.github/workflows/docs-refresh.yml（每週一次／手動）
 - 觸發：`schedule`（每週一台灣早上）與 `workflow_dispatch`。**不可加 `pull_request`／`push`**（持有可寫入其他 repo 的 App 憑證）。
 - `workflow_dispatch` 輸入：`target`（只跑某一個 repo，空白＝全部）、`mode`（`incremental`｜`full`，預設 `incremental`）、`dry_run`（布林）。
 - 排程固定跑 `incremental`；每月第一次排程跑 `full`（由 workflow 以日期判斷：當天日期 ≤ 7）。
+- `refresh` job 宣告 `environment: docs-refresh`（`targets` job 不需要 secret，不宣告）。原因：App 私鑰與專屬的 Anthropic federation rule 只綁這個 environment——job 的 OIDC subject 因此是 `repo:thbeacon789/th-beacon:environment:docs-refresh`，只有本 job 換得到該 rule 的權杖、讀得到 App 私鑰；`security-scan` 的 job 兩者皆用不到。environment 另限定只有 `main` 分支可部署。
 - 權限：`contents: read`、`id-token: write`。第三方 action 釘 commit SHA、checkout 一律 `persist-credentials: false`、所有 `${{ }}` 經 env 傳入（同 `security-scan.yml`）。
 - 目標 repo 的寫入權杖由 `actions/create-github-app-token` 產生，限定單一目標 repo；只傳給腳本，不傳給 agent。
 - `concurrency` 以目標 repo 為 group，不取消進行中的 run。
@@ -187,14 +188,14 @@ Prompt 放在獨立檔案 `scripts/docs-refresh-prompt.md`，腳本讀入後附�
 
 由腳本依上述結果組成固定段落：摘要、修改清單（檔案／內容／依據）、刪除清單、歸檔清單、需人工確認、殘留引用、執行資訊（模式、模型、費用、run 連結）。agent 提供的文字一律單行化、限長、中和 `@` 與 HTML，並以引用區塊呈現，使其無法偽造固定段落。
 
-## 7. 設定需求（由使用者完成，尚未確認）
+## 7. 設定需求（由使用者完成；狀態為 2026-12-18 核對）
 
-1. 沿用 ai-fix 的同一個 GitHub App，安裝到各目標 repo（目前只確定 Android／iOS 有），權限含 contents 與 pull requests 的寫入。
-2. App 的 client id 與私鑰存入 th-beacon repo 的 secrets，名稱沿用 `AI_FIX_APP_CLIENT_ID`／`AI_FIX_APP_PRIVATE_KEY`；workflow 以 `actions/create-github-app-token` 的 `owner`＋`repositories` 限定單一目標 repo，commit 作者為 `<app-slug>[bot]` 的 noreply 地址（取得方式同 Android workflow 的 `Resolve bot user id` step）。
-3. Anthropic 的 federation rule 允許 th-beacon repo 的 `main` 分支（`security-scan.yml` 已引用同一組變數，但該 workflow 尚未實跑，是否已設定未確認）。
-4. 在 `/services` 為各目標服務登記心跳名稱 `docs-refresh`（間隔 7 天、寬限 1 天），並把該服務的 HMAC 金鑰放進 th-beacon repo secrets。心跳對應：`failed` → fail；`pr_opened`／`no_change`／`skipped`／`ready` → pass（有跑到就算存活）。
+1. **GitHub environment `docs-refresh`**（`thbeacon789/th-beacon`），限定只有 `main` 分支可部署。內含：secret `AI_FIX_APP_PRIVATE_KEY`（沿用 ai-fix 的同一個 GitHub App 的私鑰）、variable `AI_FIX_APP_CLIENT_ID`（App 的 Client ID，不是機密，故存 variable，workflow 以 `vars.` 讀取）。**狀態：已完成**（environment、variable、secret、分支限制皆以 `gh` 核對）。
+2. **App 安裝到各目標 repo**（初版只有 `trustnel/trustnel`），權限含 contents 與 pull requests 的寫入。workflow 以 `actions/create-github-app-token` 的 `owner`＋`repositories` 限定單一目標 repo；commit 作者為 `<app-slug>[bot]` 的 noreply 地址（取得方式同 Android workflow 的 `Resolve bot user id` step）。**狀態：使用者回報已安裝到 `trustnel/trustnel`，未獨立核對。**
+3. **專屬的 Anthropic federation rule**：subject 恰為 `repo:thbeacon789/th-beacon:environment:docs-refresh`，rule ID 存在 `docs-refresh` environment 的 variable `ANTHROPIC_FEDERATION_RULE_ID`，覆蓋同名的 repo 層 variable（那個屬於 `security-scan`）。另三個 `ANTHROPIC_ORGANIZATION_ID`／`ANTHROPIC_SERVICE_ACCOUNT_ID`／`ANTHROPIC_WORKSPACE_ID` 與 `BEACON_URL` 為 repo 層 variable，各服務的 HMAC 金鑰（如 `BEACON_SECRET_TRUSTNEL_WEB`）為 repo 層 secret。**狀態：variable 已設（以 `gh` 核對）；rule 本身在 Anthropic 端的設定未獨立核對。**
+4. **在 `/services` 為各目標服務登記心跳名稱 `docs-refresh`**（間隔 7 天、寬限 1 天）。心跳對應：`failed`／無 STATUS → fail；`pr_opened`／`no_change`／`skipped`／`ready` → pass（有跑到就算存活）。**狀態：未完成。**
 
-第 1–3 項未完成時 workflow 無法在 CI 執行，但不影響腳本開發與本機驗收。
+第 1–3 項未驗證成功前 workflow 無法確定能在 CI 執行，但不影響腳本開發與本機驗收。第 4 項未完成時，心跳回 404，不影響 job 結果。
 
 ## 8. 風險與已知限制
 

@@ -1,0 +1,203 @@
+# 每週文件例行更新：對 docs-refresh/targets.json 的每個目標 repo，讓無頭 claude agent 檢查並更新 Markdown 文件，再開 PR。
+# 本 workflow 持有可寫入其他 repo 的 GitHub App 憑證（私鑰存在 docs-refresh environment），
+# 因此：只允許 schedule／workflow_dispatch 觸發（不可加 pull_request／push）、
+# 權限最小化、checkout 不留憑證、所有 ${{ }} 一律經 env 傳入。
+# 第三方 action 一律釘 commit SHA（後面註解為對應 release tag，2026-12-18 以 gh api 查得）。
+# 設計與設定需求見 docs/superpowers/specs/2026-12-18-docs-refresh-design.md。
+name: docs-refresh
+
+on:
+  schedule:
+    - cron: '17 23 * * 0' # UTC；台灣週一 07:17
+  workflow_dispatch:
+    inputs:
+      target:
+        description: '只跑某一個 repo（owner/name），空白＝全部'
+        type: string
+        default: ''
+      mode:
+        description: '模式'
+        type: choice
+        options:
+          - incremental
+          - full
+        default: incremental
+      dry_run:
+        description: '乾跑：只 commit 到本機分支，不 push、不開 PR'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  # 不需要任何 secret，因此不宣告 environment
+  targets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.read.outputs.matrix }}
+      count: ${{ steps.read.outputs.count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: read
+        env:
+          TARGET_FILTER: ${{ inputs.target }}
+        run: |
+          # 預設值：secretEnv 未設定時用 UNSET_DOCS_SECRET（secrets[...] 對不存在的名稱求值為空字串，心跳 step 會被 service 為空擋掉）。
+          # 陣列欄位在這裡就以空白串接成字串，matrix 只帶純字串。
+          matrix="$(jq -c --arg t "$TARGET_FILTER" '[.[] | select($t == "" or .repo == $t) | {
+              repo,
+              baseBranch,
+              service: (.service // ""),
+              secretEnv: (.secretEnv // "UNSET_DOCS_SECRET"),
+              reviewer: (.reviewer // ""),
+              exclude: ((.exclude // []) | join(" ")),
+              archiveDirs: ((.archiveDirs // ["docs/archive/"]) | join(" "))
+            }]' docs-refresh/targets.json)"
+          count="$(printf '%s' "$matrix" | jq 'length')"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+
+  refresh:
+    needs: targets
+    if: needs.targets.outputs.count != '0'
+    runs-on: ubuntu-latest
+    # App 私鑰與專屬的 Anthropic federation rule 都綁在這個 environment：
+    # 只有本 job 的 OIDC subject（repo:…:environment:docs-refresh）換得到權杖，security-scan 的 job 不行。
+    environment: docs-refresh
+    timeout-minutes: 45
+    concurrency:
+      group: docs-refresh-${{ matrix.target.repo }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJson(needs.targets.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      # 釘選 CLI 版本並關閉自動更新，避免 agent 行為隨上游版本漂移（版本同 Android e2e workflow）。
+      - name: 安裝 Claude Code CLI
+        env:
+          DISABLE_AUTOUPDATER: '1'
+        run: npm install -g @anthropic-ai/claude-code@2.1.325
+
+      - name: 拆解目標 repo
+        id: repo
+        env:
+          TARGET_REPO: ${{ matrix.target.repo }}
+        run: |
+          echo "owner=${TARGET_REPO%%/*}" >> "$GITHUB_OUTPUT"
+          echo "name=${TARGET_REPO#*/}" >> "$GITHUB_OUTPUT"
+
+      # 權杖限定單一目標 repo；只傳給需要的 step，不傳給心跳，也不傳給 agent（腳本不轉交）
+      - id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.AI_FIX_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AI_FIX_APP_PRIVATE_KEY }}
+          owner: ${{ steps.repo.outputs.owner }}
+          repositories: ${{ steps.repo.outputs.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: 解析 bot user id
+        id: bot
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          ID="$(gh api "/users/${APP_SLUG}[bot]" --jq .id)" || ID=""
+          if ! [[ "$ID" =~ ^[0-9]+$ ]]; then
+            echo "無法取得 bot user id（取得值：'${ID}'）" >&2
+            exit 1
+          fi
+          echo "user-id=${ID}" >> "$GITHUB_OUTPUT"
+
+      - name: checkout 目標 repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ matrix.target.repo }}
+          token: ${{ steps.app-token.outputs.token }}
+          path: target-repo
+          fetch-depth: 0
+          persist-credentials: false
+
+      # 排程：每月第一個週一（當天日期 ≤ 7）跑 full，其餘 incremental；手動：取輸入
+      - name: 決定模式
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_MODE: ${{ inputs.mode }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            mode="$INPUT_MODE"
+          elif [ "$((10#$(date -u +%d)))" -le 7 ]; then
+            mode=full
+          else
+            mode=incremental
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+      # 腳本一律 exit 0，結果看 stdout 的 STATUS=；此 step 本身不讓 job 失敗，最後一個 step 才依 STATUS 判定
+      - name: 文件更新
+        id: refresh
+        working-directory: target-repo
+        env:
+          DISABLE_AUTOUPDATER: '1'
+          MODE: ${{ steps.mode.outputs.mode }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          # 腳本以此決定 gh --repo；預設值是 th-beacon 自己，必須明確指向目標 repo
+          GITHUB_REPOSITORY: ${{ matrix.target.repo }}
+          BASE_BRANCH: ${{ matrix.target.baseBranch }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DOCS_REFRESH_REVIEWER: ${{ matrix.target.reviewer }}
+          DOCS_REFRESH_EXCLUDE: ${{ matrix.target.exclude }}
+          DOCS_REFRESH_ARCHIVE_DIRS: ${{ matrix.target.archiveDirs }}
+          DOCS_REFRESH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          DOCS_REFRESH_APP_USER_ID: ${{ steps.bot.outputs.user-id }}
+          DOCS_REFRESH_DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+        run: |
+          bash ../scripts/docs-refresh.sh "$MODE" | tee "$RUNNER_TEMP/docs-refresh.out"
+          status="$(grep '^STATUS=' "$RUNNER_TEMP/docs-refresh.out" | tail -n 1 | cut -d= -f2-)" || status=""
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+
+      # 心跳：成功失敗都要回報；未登記時端點回 404，不可讓 job 因此失敗。不傳 App 權杖。
+      - name: 心跳
+        if: always() && matrix.target.service != ''
+        env:
+          REFRESH_STATUS: ${{ steps.refresh.outputs.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BEACON_BASE_URL: ${{ vars.BEACON_URL }}
+          BEACON_SERVICE: ${{ matrix.target.service }}
+          BEACON_SECRET: ${{ secrets[matrix.target.secretEnv] }}
+        run: |
+          status=pass
+          if [ "$REFRESH_STATUS" = "failed" ] || [ -z "$REFRESH_STATUS" ]; then status=fail; fi
+          BEACON_URL="${BEACON_BASE_URL%/}/api/heartbeat" \
+            bash scripts/heartbeat-to-beacon.sh docs-refresh "$status" "$RUN_URL" || true
+
+      # 放在心跳之後，讓失敗也有心跳可報
+      - name: 依結果判定 job
+        if: always()
+        env:
+          REFRESH_STATUS: ${{ steps.refresh.outputs.status }}
+        run: |
+          if [ "$REFRESH_STATUS" = "failed" ] || [ -z "$REFRESH_STATUS" ]; then
+            echo "docs-refresh 失敗（STATUS='${REFRESH_STATUS}'）" >&2
+            exit 1
+          fi

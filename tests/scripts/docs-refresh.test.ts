@@ -1340,3 +1340,95 @@ describe('docs-refresh.sh', () => {
     })
   })
 })
+
+// ---------- Task 5：目標清單與 workflow（純文字比對，不引入 YAML 套件）----------
+describe('docs-refresh 目標清單與 workflow', () => {
+  const ROOT = path.resolve(__dirname, '../..')
+  const WF = fs.readFileSync(path.join(ROOT, '.github/workflows/docs-refresh.yml'), 'utf8')
+  const lines = WF.split('\n')
+
+  // 取出某個頂層 job 的文字區段（到下一個同層 job 或檔尾）
+  const jobBlock = (name: string): string => {
+    const start = lines.findIndex((l) => l === `  ${name}:`)
+    expect(start).toBeGreaterThan(-1)
+    let end = lines.length
+    for (let i = start + 1; i < lines.length; i++) {
+      if (/^ {2}[A-Za-z0-9_-]+:\s*$/.test(lines[i])) { end = i; break }
+    }
+    return lines.slice(start, end).join('\n')
+  }
+
+  it('targets.json 是陣列，每筆有 repo 與 baseBranch，repo 符合 owner/name 格式', () => {
+    const t = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs-refresh/targets.json'), 'utf8'))
+    expect(Array.isArray(t)).toBe(true)
+    expect(t.length).toBeGreaterThan(0)
+    for (const e of t) {
+      expect(e.repo).toMatch(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/)
+      expect(typeof e.baseBranch).toBe('string')
+      expect(e.baseBranch.length).toBeGreaterThan(0)
+    }
+  })
+
+  it('workflow 只有 schedule 與 workflow_dispatch 兩種觸發', () => {
+    const on = WF.slice(WF.indexOf('\non:\n') + 1, WF.indexOf('\npermissions:'))
+    const keys = on.split('\n').filter((l) => /^ {2}[a-z_]+:/.test(l)).map((l) => l.trim().replace(/:.*/, ''))
+    expect(keys).toEqual(['schedule', 'workflow_dispatch'])
+    expect(WF).not.toMatch(/^\s*(pull_request|pull_request_target|push)\s*:/m)
+  })
+
+  it('workflow 的 uses: 一律釘 40 碼 SHA', () => {
+    const uses = lines.filter((l) => /^\s*-?\s*uses:/.test(l))
+    expect(uses.length).toBeGreaterThan(0)
+    for (const l of uses) expect(l).toMatch(/@[0-9a-f]{40}\b/)
+  })
+
+  it('workflow 每個 checkout 都有 persist-credentials: false', () => {
+    const idx = lines.map((l, i) => (/uses: actions\/checkout@/.test(l) ? i : -1)).filter((i) => i >= 0)
+    expect(idx.length).toBe(3)
+    for (const i of idx) {
+      let j = i + 1
+      const chunk: string[] = []
+      while (j < lines.length && !/^\s*-\s/.test(lines[j]) && lines[j].trim() !== '') chunk.push(lines[j++])
+      expect(chunk.join('\n')).toMatch(/persist-credentials:\s*false/)
+    }
+  })
+
+  it('workflow 的 run: 區塊內不含 ${{', () => {
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(/^(\s*)run:\s*(.*)$/)
+      if (!m) continue
+      expect(m[2]).not.toContain('${{')
+      if (/^[|>]/.test(m[2])) {
+        const ind = m[1].length
+        for (let j = i + 1; j < lines.length; j++) {
+          if (lines[j].trim() !== '' && lines[j].search(/\S/) <= ind) break
+          expect(lines[j]).not.toContain('${{')
+        }
+      }
+    }
+  })
+
+  it('refresh job 宣告 environment: docs-refresh，targets job 不宣告', () => {
+    expect(jobBlock('refresh')).toMatch(/^\s{4}environment:\s*docs-refresh\s*$/m)
+    expect(jobBlock('targets')).not.toMatch(/environment:/)
+  })
+
+  it('App client id 讀 vars、不讀 secrets；私鑰讀 secrets', () => {
+    expect(WF).toMatch(/client-id:\s*\$\{\{\s*vars\.AI_FIX_APP_CLIENT_ID\s*\}\}/)
+    expect(WF).not.toContain('secrets.AI_FIX_APP_CLIENT_ID')
+    expect(WF).toMatch(/private-key:\s*\$\{\{\s*secrets\.AI_FIX_APP_PRIVATE_KEY\s*\}\}/)
+  })
+
+  it('權限為 contents: read 與 id-token: write，app token 限縮單一 repo', () => {
+    expect(WF).toMatch(/^permissions:\n {2}contents: read\n {2}id-token: write\n/m)
+    expect(WF).toMatch(/repositories:/)
+    expect(WF).toMatch(/permission-contents:\s*write/)
+    expect(WF).toMatch(/permission-pull-requests:\s*write/)
+  })
+
+  it('心跳 step 不拿到 App 權杖', () => {
+    const hb = WF.slice(WF.indexOf('- name: 心跳'))
+    expect(hb).not.toContain('app-token')
+    expect(hb).not.toContain('GH_TOKEN')
+  })
+})
