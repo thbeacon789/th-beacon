@@ -557,6 +557,25 @@ describe('docs-refresh.sh', () => {
         expect(t).not.toMatch(/[这为们过时个设显间后无层检该规写执处与]/)
       })
 
+      it('動態段落輸出三個修改量上限的實際生效值（非預設值）', async () => {
+        const r = await run('full', { DOCS_REFRESH_MAX_FILES: '7', DOCS_REFRESH_MAX_LINES: '321', DOCS_REFRESH_MAX_REMOVALS: '13' }, { stdout: agentOut() })
+        const dyn = r.stdin.slice(r.stdin.indexOf('\n---\n\n## 本次執行參數'))
+        expect(dyn).toMatch(/內容修改[^\n]*7 個檔案[^\n]*321 行/)
+        expect(dyn).toMatch(/刪除與搬移[^\n]*13 個檔案/)
+        const d = await run('full', {}, { stdout: agentOut() })
+        expect(d.stdin).toMatch(/內容修改[^\n]*40 個檔案[^\n]*1500 行/)
+        expect(d.stdin).toMatch(/刪除與搬移[^\n]*80 個檔案/)
+      })
+
+      it('正文說明上限、超過即整次作廢、優先順序與精簡標準只適用於新增內容', () => {
+        const t = text()
+        for (const kw of ['修改量上限', '整次作廢', '尚未處理', '新增內容時的標準', '不為了精簡而刪']) expect(t, kw).toContain(kw)
+        expect(t).not.toContain('換句話說')
+        expect(t).toContain('同義改寫')
+        expect(t).toContain('明確仍在進行')
+        expect(t).toContain('保持原相對路徑')
+      })
+
       it('固定正文排在 stdin 最前面，動態段在後', async () => {
         const r = await run('full', {}, { stdout: agentOut() })
         const t = text()

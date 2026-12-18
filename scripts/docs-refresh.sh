@@ -325,6 +325,9 @@ PROMPT="$WORK/prompt.txt"
   else
     printf '（full：完整稽核，逐份檢查所有文件）\n'
   fi
+  printf '\n### 修改量上限（超過任何一項，整次作廢）\n'
+  printf -- '- 內容修改（新增與修改的檔案）：最多 %s 個檔案、合計最多 %s 行\n' "$MAX_FILES" "$MAX_LINES"
+  printf -- '- 刪除與搬移（另計，不占上面兩項）：合計最多 %s 個檔案\n' "$MAX_REMOVALS"
   printf '\n### 禁改清單（不分大小寫；含 / 的從 repo 根起算，不含 / 的比對任意深度的檔名）\n'
   sed 's/^/- /' "$DENY_FILE"
   printf '\n### 此專案額外禁改（DOCS_REFRESH_EXCLUDE）\n'
