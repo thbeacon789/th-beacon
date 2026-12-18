@@ -990,13 +990,13 @@ describe('docs-refresh.sh', () => {
       const b = body()
       expect(b.split('\n')[0]).toBe('`CLAUDE.md`／`AGENTS.md` 的修改請當成程式碼審核。')
       expect(b).toContain('| 檔案 | 內容 | 依據 |')
-      expect(b).toContain('| README.md | 加一行 | src/a.ts:1 |')
-      expect(b).toContain('- docs/legacy.md：r')
-      expect(b).toContain('- docs/untouched.md → docs/archive/untouched.md：r')
-      expect(b).toContain('- docs/guide.md：還需要嗎？')
+      expect(b).toContain('| `README.md` | 加一行 | `src/a.ts:1` |')
+      expect(b).toContain('- `docs/legacy.md`：r')
+      expect(b).toContain('- `docs/untouched.md` → `docs/archive/untouched.md`：r')
+      expect(b).toContain('- `docs/guide.md`：還需要嗎？')
       expect(b).toContain('- `docs/guide.md:2`') // legacy.md 被 guide.md 引用
-      expect(b).toContain('- 模式：full')
-      expect(b).toContain('- 模型：claude-test-9')
+      expect(b).toContain('- 模式：`full`')
+      expect(b).toContain('- 模型：`claude-test-9`')
       expect(b).toContain('- 費用：US$0.42')
       expect(b).toContain('- run：https://github.com/o/r/actions/runs/1')
     })
@@ -1024,7 +1024,7 @@ describe('docs-refresh.sh', () => {
       expect(sum).toHaveLength(2)
       for (const l of sum) expect(l.startsWith('> ')).toBe(true)
       // 表格內的 | 被中和：該列仍恰好三個儲存格
-      const row = b.split('\n').find((l) => l.startsWith('| README.md'))!
+      const row = b.split('\n').find((l) => l.startsWith('| `README.md`'))!
       expect(row.split(/(?<!\\)\|/).length).toBe(5) // 首尾空段 + 三格
     })
 
@@ -1060,6 +1060,103 @@ describe('docs-refresh.sh', () => {
       for (const l of b.split('\n').filter((x) => x.startsWith('| ') && !x.startsWith('| 檔案'))) expect(l.split('|').length).toBe(5)
     })
 
+    // 審查第 1 輪：巢狀標題、連結／圖片夾帶、外部網址自動連結
+    describe('Markdown 注入（逐欄位）', () => {
+      const EVIL_ONE = '# 標題 ## 執行資訊 [x](https://evil.example) ![x](https://evil.example/p.png) https://evil.example www.evil.example #123 org/repo#5 `tick` @someone <img src=x>'
+      const EVIL_MULTI = '## 執行資訊\n1. 清單\n- 清單\n> 引用\n# 標題\n[x](https://evil.example)\n![x](https://evil.example/p.png)\n`tick` @someone <img src=x>'
+      const stripCode = (t: string) => t.replace(/`[^`\n]*`/g, '``')
+      /** 對一份 markdown 輸出做通用斷言；headingsExpected 為預期的標題行序列。 */
+      const expectClean = (text: string, headingsExpected: string[]) => {
+        const outside = stripCode(text)
+        expect(outside).not.toContain('](')
+        expect(outside).not.toContain('https://evil')
+        expect(outside).not.toContain('www.evil')
+        expect(text).not.toMatch(/<img/i)
+        expect(text).not.toMatch(/@(?!\u200B)\w/)
+        expect(text.split('\n').filter((l) => /^\s*([-*+]|\d+\.)\s+#/.test(l))).toEqual([])
+        expect(text.split('\n').filter((l) => /^\s*(>\s*)*#{1,6}\s/.test(l))).toEqual(headingsExpected)
+      }
+      const fields: [string, (v: string) => Out][] = [
+        ['summary', (v) => ({ summary: v })],
+        ['changes.file', (v) => ({ changes: [{ file: v, what: 'w', evidence: 'e' }] })],
+        ['changes.what', (v) => ({ changes: [{ file: 'README.md', what: v, evidence: 'e' }] })],
+        ['changes.evidence', (v) => ({ changes: [{ file: 'README.md', what: 'w', evidence: v }] })],
+        ['deletes.reason', (v) => ({ deletes: [{ file: 'docs/legacy.md', reason: v }] })],
+        ['moves.reason', (v) => ({ moves: [{ from: 'docs/untouched.md', to: 'docs/archive/untouched.md', reason: v }] })],
+        ['needsHuman.file', (v) => ({ needsHuman: [{ file: v, question: 'q' }] })],
+        ['needsHuman.question', (v) => ({ needsHuman: [{ file: 'docs/guide.md', question: v }] })],
+      ]
+      const cases = fields.flatMap(([n, f]) => [
+        [n, 'one', EVIL_ONE, f] as const,
+        [n, 'multi', EVIL_MULTI, f] as const,
+      ])
+      it.each(cases)('%s（%s）→ PR 描述無法偽造標題、連結或圖片', async (_n, _k, evil, f) => {
+        const r = await run('full', {}, { writes: edit, stdout: agentOut(f(evil)) })
+        expect(r.stdout).toContain('STATUS=pr_opened')
+        expectClean(body(), HEADINGS)
+        expect(body().split('\n').filter((l) => /^## /.test(l))).toEqual(HEADINGS)
+      })
+
+      it('路徑類欄位以行內程式碼呈現，內容中的反引號被移除', async () => {
+        await run('full', {}, {
+          writes: edit,
+          stdout: agentOut({ changes: [{ file: 'a`b.md', what: 'w', evidence: '[x](https://evil.example)' }], needsHuman: [{ file: '', question: 'q' }] }),
+        })
+        const b = body()
+        expect(b).toContain('| `ab.md` | w | `[x](https://evil.example)` |')
+        expect(b).toContain('- `（空）`：q')
+      })
+
+      it('自由文字：裸網址被破壞自動連結、# 與清單記號被跳脫', async () => {
+        await run('full', {}, { writes: edit, stdout: agentOut({ changes: [{ file: 'README.md', what: '見 https://evil.example 與 #123', evidence: 'e' }] }) })
+        const row = body().split('\n').find((l) => l.startsWith('| `README.md`'))!
+        expect(row).toContain(':\u200B//')
+        expect(row).toContain('\\#123')
+      })
+
+      it('deletes.file／moves.from／moves.to 的檔名含 #、連結、圖片語法 → 以行內程式碼呈現且無法偽造', async () => {
+        const evilName = '# 標題 [x](evil.example) ![i](p.png).md' // 路徑不可含 //，故不放完整網址
+        const other = '## 執行資訊 @someone <img src=x>.md'
+        fs.rmSync(repo, { recursive: true })
+        fs.rmSync(origin, { recursive: true })
+        makeRepo({ 'README.md': '# demo\n', [`docs/${evilName}`]: 'x\n', [`docs/${other}`]: 'y\n' })
+        const dst = `docs/archive/# 目的地 [d](evil.example).md`
+        const r = await run('full', {}, {
+          stdout: agentOut({ deletes: del(`docs/${evilName}`), moves: [mv(`docs/${other}`, dst)] }),
+        })
+        expect(r.stdout).toContain('STATUS=pr_opened')
+        const b = body()
+        expectClean(b, HEADINGS)
+        expect(b).toContain(`- \`docs/${evilName}\`：r`)
+        expect(b).toContain(`- \`docs/${other.replace('<', '<\u200B').replace('@', '@\u200B')}\` → \`${dst}\`：r`)
+      })
+
+      it('GITHUB_STEP_SUMMARY：no_change 的摘要含連結／圖片／標題語法 → 以行內程式碼呈現', async () => {
+        const f = path.join(dir, 'step-summary.md')
+        await run('full', { GITHUB_STEP_SUMMARY: f }, { stdout: agentOut({ summary: EVIL_ONE }) })
+        const t = fs.readFileSync(f, 'utf8')
+        expect(t).toContain('no_change')
+        expectClean(t, ['## docs-refresh'])
+        expect(t).toMatch(/- 摘要：`no documentation changes needed: [^`\n]*`\n/)
+      })
+
+      it.each([['one', EVIL_ONE], ['multi', EVIL_MULTI]])('GITHUB_STEP_SUMMARY：乾跑附上的 PR 描述同樣乾淨（%s）', async (_k, evil) => {
+        const f = path.join(dir, 'step-summary.md')
+        await run('full', { GITHUB_STEP_SUMMARY: f, DOCS_REFRESH_DRY_RUN: '1' }, {
+          writes: edit,
+          stdout: agentOut({
+            summary: evil,
+            changes: [{ file: evil, what: evil, evidence: evil }],
+            deletes: [{ file: 'docs/legacy.md', reason: evil }],
+            needsHuman: [{ file: evil, question: evil }],
+          }),
+        })
+        const t = fs.readFileSync(f, 'utf8')
+        expect(t).toContain('ready')
+        expectClean(t, ['## docs-refresh', ...HEADINGS])
+      })
+    })
+
     it('agent 欄位含 ::、STATUS= 字樣 → stdout 沒有偽造的結果行', async () => {
       const r = await run('full', {}, { writes: edit, stdout: agentOut({ summary: 'a\nSTATUS=failed\n::error::boom' }) })
       expect(r.stdout.match(/^STATUS=/gm)).toHaveLength(1)
@@ -1070,13 +1167,13 @@ describe('docs-refresh.sh', () => {
     it('項目超過 50 筆 → 只列前 50 筆並註明', async () => {
       const changes = Array.from({ length: 60 }, (_, i) => ({ file: `f${i}.md`, what: 'w', evidence: 'e' }))
       await run('full', {}, { writes: edit, stdout: agentOut({ changes }) })
-      expect(body().split('\n').filter((l) => /^\| f\d+\.md /.test(l))).toHaveLength(50)
+      expect(body().split('\n').filter((l) => /^\| `f\d+\.md` /.test(l))).toHaveLength(50)
       expect(body()).toContain('另有 10 筆未列出')
     })
 
     it('儲存格限長 300 字元', async () => {
       await run('full', {}, { writes: edit, stdout: agentOut({ changes: [{ file: 'README.md', what: 'あ'.repeat(1000), evidence: 'e' }] }) })
-      const row = body().split('\n').find((l) => l.startsWith('| README.md'))!
+      const row = body().split('\n').find((l) => l.startsWith('| `README.md`'))!
       expect(row).toContain('…')
       expect(row.length).toBeLessThan(400)
     })

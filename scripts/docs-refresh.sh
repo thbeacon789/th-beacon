@@ -130,8 +130,11 @@ clip() { # $1=上限 $2=文字
     }'
 }
 
-# 寫進 markdown（step summary）前的中和：單行化、@ 與 < 後插入零寬空格
-md_safe() { san "$1" | perl -CS -pe 's/@/@\x{200B}/g; s/</<\x{200B}/g'; }
+# 寫進 markdown（step summary）的不可信文字：單行化、移除反引號、@ 與 < 後插入零寬空格，再包成行內程式碼
+# （行內程式碼內不解析 Markdown，也不會自動連結）。空值顯示「（空）」。
+md_code() {
+  san "$1" | perl -CS -0777 -pe 's/`//g; s/^ +//; s/ +$//; $_ = "\x{FF08}\x{7A7A}\x{FF09}" if $_ eq ""; s/@/@\x{200B}/g; s/</<\x{200B}/g; $_ = "`$_`"'
+}
 
 # 終態：印結果並結束（一律 exit 0）。有設 GITHUB_STEP_SUMMARY 時，所有結束路徑都在這裡寫入。
 terminal() { # $1=STATUS $2=SUMMARY
@@ -140,7 +143,7 @@ terminal() { # $1=STATUS $2=SUMMARY
   echo "docs-refresh: $(san "$SUMMARY")"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     {
-      printf '## docs-refresh\n\n- 狀態：`%s`\n- 費用：US$%s\n- 摘要：%s\n' "$STATUS" "$(san "${COST_USD:-?}")" "$(md_safe "$SUMMARY")"
+      printf '## docs-refresh\n\n- 狀態：`%s`\n- 費用：US$%s\n- 摘要：%s\n' "$STATUS" "$(san "${COST_USD:-?}")" "$(md_code "$SUMMARY")"
       case "$STATUS" in
         pr_opened|ready)
           if [ -n "$PR_BODY_FILE" ] && [ -f "$PR_BODY_FILE" ]; then printf '\n---\n\n'; cat "$PR_BODY_FILE"; fi ;;
@@ -813,12 +816,25 @@ sub oneline {
   $s =~ s/^ +//; $s =~ s/ +$//;
   return $s;
 }
+# 自由文字（summary、what、reason、question）：以反斜線跳脫 Markdown 記號、破壞裸網址自動連結，再中和 & @ < |。
+# 順序：先跳脫（原文中的 # 等記號），後插入實體（&#124; 內的 # 不能再被跳脫）。
 sub neut {
   my $s = shift;
+  $s =~ s/([\\`*_~\[\]()!#>+\-=])/\\$1/g;
+  $s =~ s/^(\d+)\./$1\\./mg;
+  $s =~ s{://}{:\x{200B}//}g;
+  $s =~ s/\bwww\./www\x{200B}./gi;
   $s =~ s/&/&amp;/g; $s =~ s/\@/\@\x{200B}/g; $s =~ s/</&lt;/g; $s =~ s/\|/&#124;/g;
   return $s;
 }
 sub cell { return neut(clip(oneline($_[0]), 300)) }
+# 路徑類欄位（檔名、依據）：行內程式碼。反引號先移除；| 換成全形避免切開表格；@ 與 < 後加零寬空格。
+sub code {
+  my $s = clip(oneline($_[0]), 300);
+  $s =~ s/`//g; $s =~ s/\|/\x{2223}/g; $s =~ s/\@/\@\x{200B}/g; $s =~ s/</<\x{200B}/g;
+  $s = "\x{FF08}\x{7A7A}\x{FF09}" if $s eq '';
+  return "`$s`";
+}
 sub quote {
   my ($s, $max) = @_;
   $s = '' unless defined $s;
@@ -828,8 +844,7 @@ sub quote {
   $s =~ s/^\s+//; $s =~ s/\s+$//;
   return '無' if $s eq '';
   $s = clip($s, $max);
-  $s =~ s/&/&amp;/g; $s =~ s/\@/\@\x{200B}/g; $s =~ s/</&lt;/g;
-  return join("\n", map { "> $_" } split(/\n/, $s, -1));
+  return join("\n", map { '> ' . neut($_) } split(/\n/, $s, -1));
 }
 # 回傳 (前 $LIMIT 筆, 超出的筆數)
 sub capped { my @x = @{ $_[0] }; my $extra = @x > $LIMIT ? @x - $LIMIT : 0; splice(@x, $LIMIT) if $extra; return (\@x, $extra) }
@@ -843,24 +858,24 @@ push @o, '## 修改', '';
 my ($ch, $chx) = capped($d->{changes});
 if (@$ch) {
   push @o, '| 檔案 | 內容 | 依據 |', '|---|---|---|';
-  push @o, '| ' . join(' | ', cell($_->{file}), cell($_->{what}), cell($_->{evidence})) . ' |' for @$ch;
+  push @o, '| ' . join(' | ', code($_->{file}), cell($_->{what}), code($_->{evidence})) . ' |' for @$ch;
   push @o, more($chx);
 } else { push @o, '無' }
 push @o, '';
 
 push @o, '## 刪除', '';
 my ($de, $dex) = capped($d->{deletes});
-if (@$de) { push @o, '- ' . cell($_->{file}) . '：' . cell($_->{reason}) for @$de; push @o, more($dex) } else { push @o, '無' }
+if (@$de) { push @o, '- ' . code($_->{file}) . '：' . cell($_->{reason}) for @$de; push @o, more($dex) } else { push @o, '無' }
 push @o, '';
 
 push @o, '## 歸檔', '';
 my ($mo, $mox) = capped($d->{moves});
-if (@$mo) { push @o, '- ' . cell($_->{from}) . ' → ' . cell($_->{to}) . '：' . cell($_->{reason}) for @$mo; push @o, more($mox) } else { push @o, '無' }
+if (@$mo) { push @o, '- ' . code($_->{from}) . ' → ' . code($_->{to}) . '：' . cell($_->{reason}) for @$mo; push @o, more($mox) } else { push @o, '無' }
 push @o, '';
 
 push @o, '## 需人工確認', '';
 my ($nh, $nhx) = capped($d->{needsHuman});
-if (@$nh) { push @o, '- ' . cell($_->{file}) . '：' . cell($_->{question}) for @$nh; push @o, more($nhx) } else { push @o, '無' }
+if (@$nh) { push @o, '- ' . code($_->{file}) . '：' . cell($_->{question}) for @$nh; push @o, more($nhx) } else { push @o, '無' }
 push @o, '';
 
 push @o, '## 殘留引用', '';
@@ -878,8 +893,10 @@ if (@dang) { push @o, '被刪除或搬移的檔案在下列位置仍被引用，
 push @o, '';
 
 push @o, '## 執行資訊', '';
-my $cost = $e{BODY_COST} ne '' ? 'US$' . cell($e{BODY_COST}) : '未知';
-push @o, '- 模式：' . cell($e{BODY_MODE}), '- 模型：' . cell($e{BODY_MODEL}), "- 費用：$cost", '- run：' . cell($e{BODY_RUN_URL});
+my $cost = $e{BODY_COST} =~ /\A[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?\z/ ? 'US$' . $e{BODY_COST} : $e{BODY_COST} ne '' ? 'US$' . code($e{BODY_COST}) : '未知';
+# run 連結來自 workflow（可信），格式單純時保留為可點網址；否則退回行內程式碼
+my $run = $e{BODY_RUN_URL} =~ m{\Ahttps://[A-Za-z0-9._~:/?&=%+-]+\z} ? $e{BODY_RUN_URL} : code($e{BODY_RUN_URL});
+push @o, '- 模式：' . code($e{BODY_MODE}), '- 模型：' . code($e{BODY_MODEL}), "- 費用：$cost", "- run：$run";
 
 my $body = join("\n", @o) . "\n";
 # GitHub 描述上限 65536 字元
