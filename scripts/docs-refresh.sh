@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 文件例行更新：讓無頭 `claude -p` agent 檢查並更新 repo 內的 Markdown 文件，再開 PR（每週由 CI 排程執行）。
-# canonical 在 th-beacon，各目標 repo 於 workflow 執行時 checkout th-beacon 的釘選 commit 使用，不複製。
+# 由 th-beacon 自己的 workflow（.github/workflows/docs-refresh.yml）執行：workflow 把目標 repo checkout 到旁邊的目錄後，在其中呼叫本腳本；目標 repo 不需要加任何檔案。
 # 設計見 docs/superpowers/specs/2026-12-18-docs-refresh-design.md §5.3。獨立腳本，不 source ai-fix。
 # 用法：在目標 repo 根目錄執行 `docs-refresh.sh <incremental|full>`
 #   incremental：只看增量視窗（DOCS_REFRESH_WINDOW_DAYS）內有變動的部分；視窗內沒有 commit 則跳過。
