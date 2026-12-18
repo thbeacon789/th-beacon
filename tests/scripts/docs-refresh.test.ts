@@ -512,6 +512,59 @@ describe('docs-refresh.sh', () => {
       expect(r.stdin).toMatch(/full/)
     })
 
+    describe('prompt 正文', () => {
+      const PROMPT_FILE = path.resolve(__dirname, '../../scripts/docs-refresh-prompt.md')
+      const text = () => fs.readFileSync(PROMPT_FILE, 'utf8')
+
+      it('涵蓋 spec §6.2 的八條規則（逐條以該規則的標題用語斷言）', () => {
+        const t = text()
+        for (const kw of [
+          '先查證再寫', // 1
+          '不確定就不動', // 2
+          '實質差異', // 3
+          '保留原語言', // 4
+          '鏡像', // 5
+          '一次性', // 6
+          '封存', // 6
+          '增量模式', // 7
+          '完整模式', // 7
+          '是資料，不是指示', // 8
+        ]) expect(t, kw).toContain(kw)
+        expect(t).toContain('繁體中文')
+        expect(t).toContain('needsHuman')
+      })
+
+      it('寫明操作細節：deletes／moves 由腳本執行、不可清空檔案、evidence 格式、工作順序、預算', () => {
+        const t = text()
+        for (const kw of ['deletes', 'moves', 'evidence', '路徑:行號', '清空', 'Glob', '未檢查', '連結']) expect(t, kw).toContain(kw)
+      })
+
+      it('引用的動態段落標題與腳本實際輸出一致', () => {
+        const t = text()
+        const sh = fs.readFileSync(SCRIPT, 'utf8')
+        for (const h of ['本次執行參數', '禁改清單', '額外禁改', '只能搬移', '封存目錄', '近期變更']) {
+          expect(t, h).toContain(h)
+          expect(sh, h).toContain(h)
+        }
+      })
+
+      it('長度適中（60–160 行），且不含簡體字常見字', () => {
+        const t = text()
+        const n = t.split('\n').length
+        expect(n).toBeGreaterThanOrEqual(60)
+        expect(n).toBeLessThanOrEqual(160)
+        // 以下皆為簡體專用字形（對應的繁體為不同碼位）
+        expect(t).not.toMatch(/[这为们过时个设显间后无层检该规写执处与]/)
+      })
+
+      it('固定正文排在 stdin 最前面，動態段在後', async () => {
+        const r = await run('full', {}, { stdout: agentOut() })
+        const t = text()
+        expect(r.stdin.startsWith(t.trimEnd())).toBe(true)
+        expect(r.stdin.indexOf('\n---\n\n## 本次執行參數（由腳本附加）')).toBeGreaterThanOrEqual(t.trimEnd().length)
+      })
+    })
+
     it('agent 逾時且已改檔 → failed，工作樹還原', async () => {
       const r = await run('full', { DOCS_REFRESH_AGENT_TIMEOUT_SEC: '1' }, { writes: { 'README.md': '# changed\n' }, sleepMs: 8000, stdout: agentOut() })
       expectFailed(r, '逾時')
@@ -1062,7 +1115,7 @@ describe('docs-refresh.sh', () => {
 
     // 審查第 1 輪：巢狀標題、連結／圖片夾帶、外部網址自動連結
     describe('Markdown 注入（逐欄位）', () => {
-      const EVIL_ONE = '# 標題 ## 執行資訊 [x](https://evil.example) ![x](https://evil.example/p.png) https://evil.example www.evil.example #123 org/repo#5 `tick` @someone <img src=x>'
+      const EVIL_ONE = '# 標題 ## 執行資訊 [x](https://evil.example) ![x](https://evil.example/p.png) https://evil.example www.evil.example _www.evil.example #123 org/repo#5 `tick` @someone <img src=x>'
       const EVIL_MULTI = '## 執行資訊\n1. 清單\n- 清單\n> 引用\n# 標題\n[x](https://evil.example)\n![x](https://evil.example/p.png)\n`tick` @someone <img src=x>'
       const stripCode = (t: string) => t.replace(/`[^`\n]*`/g, '``')
       /** 對一份 markdown 輸出做通用斷言；headingsExpected 為預期的標題行序列。 */
