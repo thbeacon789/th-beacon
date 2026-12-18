@@ -18,6 +18,7 @@ const RICH: Record<string, string> = {
   'docs/old report.md': '# old report\n',
   'docs/報告.md': '# 報告\n',
   'docs/untouched.md': '# untouched\n',
+  'docs/dir.md/inner.md': '# inner\n',
   'docs/private/x.md': '# private\n',
   'docs/superpowers/plans/x.md': '# plan\n',
   'docs/superpowers/specs/s.md': '# spec\n',
@@ -513,7 +514,7 @@ describe('docs-refresh.sh', () => {
 
     it('agent 非零退出且已改檔 → failed，工作樹還原', async () => {
       const r = await run('full', {}, { writes: { 'README.md': '# changed\n' }, exitCode: 1, stdout: agentOut() })
-      expectFailed(r)
+      expectFailed(r, 'agent exited with code 1')
       expect(read('README.md')).toBe(RICH['README.md'])
     })
 
@@ -580,50 +581,50 @@ describe('docs-refresh.sh', () => {
     })
 
     it.each([
-      ['非 .md', 'src/a.ts'],
-      ['未追蹤檔', 'docs/untracked.md'],
-      ['含 .. 的路徑', 'docs/../README.md'],
-      ['絕對路徑', '/etc/passwd.md'],
-      ['符號連結', 'docs/link.md'],
-      ['目錄', 'docs'],
-      ['空字串', ''],
-      ['含換行的路徑', 'docs/a\nb.md'],
-      ['不存在的檔', 'docs/nope.md'],
-      ['禁改路徑 .github', '.github/ci.md'],
-      ['禁改路徑 skills', 'skills/foo/SKILL.md'],
-    ])('deletes 指向%s → failed', async (_n, file) => {
+      ['非 .md', 'src/a.ts', 'not a .md file in delete'],
+      ['未追蹤檔', 'docs/untracked.md', 'not a tracked regular file in delete'],
+      ['含 .. 的路徑', 'docs/../README.md', 'invalid path in delete'],
+      ['絕對路徑', '/etc/passwd.md', 'invalid path in delete'],
+      ['符號連結', 'docs/link.md', 'symlink in delete'],
+      ['目錄', 'docs/dir.md', 'directory in delete'],
+      ['空字串', '', 'invalid path in delete'],
+      ['含換行的路徑', 'docs/a\nb.md', 'control character'],
+      ['不存在的檔', 'docs/nope.md', 'not a tracked regular file in delete'],
+      ['禁改路徑 .github', '.github/ci.md', 'forbidden path in delete'],
+      ['禁改路徑 skills', 'skills/foo/SKILL.md', 'forbidden path in delete'],
+    ])('deletes 指向%s → failed', async (_n, file, reason) => {
       const r = await run('full', {}, { writes: { 'docs/untracked.md': 'u\n' }, stdout: agentOut({ deletes: del(file) }) })
-      expectFailed(r)
+      expectFailed(r, reason)
       expect(fs.existsSync(path.join(repo, 'docs/untracked.md'))).toBe(false) // agent 新增的未追蹤檔也被清掉
       expect(fs.existsSync(path.join(repo, 'docs/legacy.md'))).toBe(true)
     })
 
     it('moves 目的地不在 archiveDirs → failed', async () => {
       const r = await run('full', {}, { stdout: agentOut({ moves: [mv('docs/legacy.md', 'docs/elsewhere/legacy.md')] }) })
-      expectFailed(r)
+      expectFailed(r, 'outside archive dirs')
     })
 
     it('moves 目的地用 .. 跳出 archiveDirs → failed', async () => {
       const r = await run('full', {}, { stdout: agentOut({ moves: [mv('docs/legacy.md', 'docs/archive/../legacy2.md')] }) })
-      expectFailed(r)
+      expectFailed(r, 'invalid move destination')
     })
 
     it('moves 目的地已存在 → failed', async () => {
       const r = await run('full', {}, { stdout: agentOut({ moves: [mv('docs/legacy.md', 'docs/archive/old.md')] }) })
-      expectFailed(r)
+      expectFailed(r, 'already exists')
       expect(read('docs/archive/old.md')).toBe(RICH['docs/archive/old.md'])
     })
 
     it('moves 來源不是 .md 或未追蹤 → failed', async () => {
       const r = await run('full', {}, { stdout: agentOut({ moves: [mv('src/a.ts', 'docs/archive/a.md')] }) })
-      expectFailed(r)
+      expectFailed(r, 'not a .md file in move')
     })
 
     it('兩筆 moves 指向同一目的地 → failed', async () => {
       const r = await run('full', {}, {
         stdout: agentOut({ moves: [mv('docs/legacy.md', 'docs/archive/z.md'), mv('docs/untouched.md', 'docs/archive/z.md')] }),
       })
-      expectFailed(r)
+      expectFailed(r, 'duplicate move destination')
     })
 
     it.each([
@@ -632,19 +633,19 @@ describe('docs-refresh.sh', () => {
       ['adr', 'docs/adr/0001.md'],
     ])('docs/%s 出現在 deletes → failed', async (_n, file) => {
       const r = await run('full', {}, { stdout: agentOut({ deletes: del(file) }) })
-      expectFailed(r)
+      expectFailed(r, 'move-only path cannot be deleted')
       expect(fs.existsSync(path.join(repo, file))).toBe(true)
     })
 
     it('docs/superpowers/plans/** 內容被改 → failed', async () => {
       const r = await run('full', {}, { writes: { 'docs/superpowers/plans/x.md': '# plan edited\n' }, stdout: agentOut() })
-      expectFailed(r)
+      expectFailed(r, 'move-only path may only be moved')
       expect(read('docs/superpowers/plans/x.md')).toBe(RICH['docs/superpowers/plans/x.md'])
     })
 
     it('docs/superpowers/plans/** 內新增檔案 → failed', async () => {
       const r = await run('full', {}, { writes: { 'docs/superpowers/plans/new.md': '# new\n' }, stdout: agentOut() })
-      expectFailed(r)
+      expectFailed(r, 'move-only path may only be moved')
     })
 
     it('docs/superpowers/plans/x.md 搬到 docs/superpowers/archive/plans/x.md → 通過', async () => {
@@ -661,17 +662,17 @@ describe('docs-refresh.sh', () => {
         writes: { 'docs/superpowers/plans/x.md': '# plan\nextra extra extra\n' },
         stdout: agentOut({ moves: [mv('docs/superpowers/plans/x.md', 'docs/archive/x.md')] }),
       })
-      expectFailed(r)
+      expectFailed(r, 'move-only path may only be moved')
     })
 
     it('docs/adr/** 內容被改 → failed', async () => {
       const r = await run('full', {}, { writes: { 'docs/adr/0001.md': '# adr edited\n' }, stdout: agentOut() })
-      expectFailed(r)
+      expectFailed(r, 'move-only path may only be moved')
     })
 
     it('archiveDirs 下既有檔被改 → failed；其 README.md 被改 → 通過', async () => {
       const bad = await run('full', {}, { writes: { 'docs/archive/old.md': '# edited\n' }, stdout: agentOut() })
-      expectFailed(bad)
+      expectFailed(bad, 'existing file in archive dir')
       expect(read('docs/archive/old.md')).toBe(RICH['docs/archive/old.md'])
       const ok = await run('full', {}, { writes: { 'docs/archive/README.md': '# archive readme\nupdated\n' }, stdout: agentOut() })
       expectPassed(ok)
@@ -680,7 +681,7 @@ describe('docs-refresh.sh', () => {
 
     it('archiveDirs 下既有檔被刪除 → failed', async () => {
       const r = await run('full', {}, { stdout: agentOut({ deletes: del('docs/archive/old.md') }) })
-      expectFailed(r)
+      expectFailed(r, 'cannot be deleted')
     })
 
     it('archiveDirs 下新增檔案 → 通過', async () => {
@@ -693,7 +694,7 @@ describe('docs-refresh.sh', () => {
   describe('越界檢查', () => {
     it('agent 寫了非 .md 檔 → failed，檔案被還原', async () => {
       const r = await run('full', {}, { writes: { 'src/a.ts': 'export const a = 2\n', 'src/b.ts': 'x\n', 'README.md': '# demo\nok\n' }, stdout: agentOut() })
-      expectFailed(r)
+      expectFailed(r, 'non-.md')
       expect(read('src/a.ts')).toBe(RICH['src/a.ts'])
       expect(fs.existsSync(path.join(repo, 'src/b.ts'))).toBe(false)
       expect(read('README.md')).toBe(RICH['README.md'])
@@ -701,13 +702,13 @@ describe('docs-refresh.sh', () => {
 
     it('agent 改了 .github/ 下的 .md → failed', async () => {
       const r = await run('full', {}, { writes: { '.github/ci.md': '# ci edited\n' }, stdout: agentOut() })
-      expectFailed(r)
+      expectFailed(r, 'forbidden path')
       expect(read('.github/ci.md')).toBe(RICH['.github/ci.md'])
     })
 
     it('agent 改了 DOCS_REFRESH_EXCLUDE 命中的檔（不分大小寫）→ failed', async () => {
       const r = await run('full', { DOCS_REFRESH_EXCLUDE: 'DOCS/Private/**' }, { writes: { 'docs/private/x.md': '# edited\n' }, stdout: agentOut() })
-      expectFailed(r)
+      expectFailed(r, 'forbidden path')
       expect(read('docs/private/x.md')).toBe(RICH['docs/private/x.md'])
     })
 
@@ -718,13 +719,13 @@ describe('docs-refresh.sh', () => {
 
     it('agent 改了 **/skills/** 下的 .md → failed', async () => {
       const r = await run('full', {}, { writes: { 'skills/foo/SKILL.md': '# skill edited\n' }, stdout: agentOut() })
-      expectFailed(r)
+      expectFailed(r, 'forbidden path')
     })
 
     it('agent 新增 CHANGELOG.md／LICENSE.md／node_modules 下的 .md → failed', async () => {
       for (const f of ['CHANGELOG.md', 'sub/CHANGELOG.md', 'LICENSE.md', 'node_modules/p/readme.md']) {
         const r = await run('full', {}, { writes: { [f]: 'x\n' }, stdout: agentOut() })
-        expectFailed(r)
+        expectFailed(r, 'forbidden path')
         expect(fs.existsSync(path.join(repo, f))).toBe(false)
       }
     })
@@ -763,9 +764,51 @@ describe('docs-refresh.sh', () => {
       expect(fs.existsSync(path.join(repo, 'docs/evil.md'))).toBe(false)
     })
 
+    // 審查 Critical 1：agent 可控的檔名含換行時，不可讓 discard 的 rm 打到 repo 外
+    it('被忽略檔的檔名含換行且其中一行指向 repo 外的哨兵檔 → failed，哨兵檔仍在', async () => {
+      const sentinel = path.join(dir, 'sentinel-ignored')
+      fs.writeFileSync(sentinel, 'keep me')
+      const r = await run('full', {}, { writes: { [`docs/x\n${sentinel}\ny.log`]: 'x\n' }, stdout: agentOut() })
+      expectFailed(r, 'gitignored')
+      expect(fs.readFileSync(sentinel, 'utf8')).toBe('keep me')
+    })
+
+    it('巢狀 .git 的目錄名含換行且其中一行指向 repo 外的目錄 → failed，目錄仍在', async () => {
+      const sentDir = path.join(dir, 'sentinel-dir')
+      fs.mkdirSync(sentDir)
+      fs.writeFileSync(path.join(sentDir, 'f'), 'keep me')
+      const r = await run('full', {}, { writes: { [`docs/a\n${sentDir}\nb/.git/HEAD`]: 'ref: refs/heads/x\n' }, stdout: agentOut() })
+      expectFailed(r, 'nested git')
+      expect(fs.readFileSync(path.join(sentDir, 'f'), 'utf8')).toBe('keep me')
+    })
+
+    // 審查 Important 2：含 NUL 的 .md 會被 git 當二進位（numstat 為 -），不可讓它繞過 MAX_LINES
+    it('.md 內含 NUL 位元組（git 視為二進位）→ failed', async () => {
+      const r = await run('full', { DOCS_REFRESH_MAX_LINES: '5' }, { writes: { 'README.md': '# demo\n\0' + 'x\n'.repeat(5000) }, stdout: agentOut() })
+      expectFailed(r, 'binary')
+    })
+
+    // 審查 Important 3：submodule 檢查必須先於 no_change 判定
+    it('agent 改了 submodule 工作樹內的檔案 → failed（不是 no_change）', async () => {
+      const subSrc = path.join(dir, 'subsrc')
+      fs.mkdirSync(subSrc)
+      sh(subSrc, 'init', '-b', 'main')
+      sh(subSrc, 'config', 'user.email', 't@example.com')
+      sh(subSrc, 'config', 'user.name', 'tester')
+      fs.writeFileSync(path.join(subSrc, 'sub.md'), '# sub\n')
+      sh(subSrc, 'add', 'sub.md')
+      sh(subSrc, 'commit', '-q', '-m', 'sub init')
+      sh(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', subSrc, 'vendor/sub')
+      sh(repo, 'commit', '-q', '-m', 'add submodule')
+      const r = await run('full', {}, { writes: { 'vendor/sub/sub.md': '# sub edited\n' }, stdout: agentOut() })
+      expect(r.stdout).not.toContain('STATUS=no_change')
+      expect(r.stdout).toContain('STATUS=failed')
+      expect(r.stdout).toContain('submodule')
+    })
+
     it('agent 建立巢狀 .git → failed，被刪除', async () => {
       const r = await run('full', {}, { writes: { 'docs/inner/.git/HEAD': 'ref: refs/heads/x\n', 'docs/inner/a.md': 'x\n' }, stdout: agentOut() })
-      expectFailed(r)
+      expectFailed(r, 'nested git')
       expect(fs.existsSync(path.join(repo, 'docs/inner'))).toBe(false)
     })
 

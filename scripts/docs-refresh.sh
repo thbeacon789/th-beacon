@@ -367,8 +367,26 @@ restore_git_meta() {
   done
   if [ -e "$SNAP/objects/info" ]; then mkdir -p "$GITDIR/objects"; cp -RPp "$SNAP/objects/info" "$GITDIR/objects/info"; fi
 }
-list_nested_git() { find . -path ./.git -prune -o -name .git -print -prune 2>/dev/null | LC_ALL=C sort; }
-list_ignored() { g ls-files -o -i --exclude-standard -z 2>/dev/null | tr '\0' '\n' | LC_ALL=C sort; }
+# 這兩份清單的名稱由 agent 控制（可含換行），全程以 NUL 分隔，絕不轉成逐行文字（否則一個含換行的檔名
+# 可偽造出指向 repo 外的「路徑行」，讓 discard_changes 的 rm 刪到別處）。
+list_nested_git() { find . -path ./.git -prune -o -name .git -print0 -prune 2>/dev/null; }
+list_ignored() { g ls-files -o -i --exclude-standard -z 2>/dev/null; }
+# 差集（NUL 分隔）：$2 有而 $1 沒有的項目 → stdout（NUL 分隔）
+nul_new() {
+  perl -e '
+    $/ = "\0";
+    open(my $b, "<", $ARGV[0]) or die; my %seen;
+    while (<$b>) { chomp; $seen{$_} = 1 }
+    open(my $a, "<", $ARGV[1]) or die;
+    while (<$a>) { chomp; print "$_\0" unless $seen{$_} }
+  ' "$1" "$2"
+}
+# discard 時 rm 前的最後防線：只接受「相對路徑、無 .. 區段」（檔名本身可含換行，那是單一名稱，不會被拆開）
+safe_rel() { # $1=路徑
+  case "$1" in ''|/*) return 1 ;; esac
+  case "/$1/" in */../*) return 1 ;; esac
+  return 0
+}
 
 : >"$WORK/nested.new"
 : >"$WORK/ignored.new"
@@ -384,12 +402,12 @@ list_ignored >"$WORK/ignored.before"
 # （只刪新檔，不用 clean -x 以免刪掉 job 既有產物），再切回 BASE_BRANCH 並刪掉本機的 beacon/docs-refresh。
 discard_changes() {
   [ -n "$BRANCH_CREATED" ] || return 0
-  while IFS= read -r np; do [ -n "$np" ] && rm -rf -- "$np"; done <"$WORK/nested.new"
+  while IFS= read -r -d '' np; do safe_rel "$np" && rm -rf -- "$np"; done <"$WORK/nested.new"
   g checkout -q -f "$BRANCH" >/dev/null 2>&1 # 確保 reset 的對象是我們建的分支，不會動到別的分支
   g reset --hard -q "$HEAD_BEFORE" >/dev/null 2>&1
   g clean -ffdq >/dev/null 2>&1
-  while IFS= read -r ip; do
-    [ -n "$ip" ] || continue
+  while IFS= read -r -d '' ip; do
+    safe_rel "$ip" || continue
     rm -f -- "$ip"
     rmdir -- "$(dirname "$ip")" 2>/dev/null
   done <"$WORK/ignored.new"
@@ -499,12 +517,12 @@ if [ -z "$VIOL" ]; then
 fi
 # 以下 git 指令都在還原設定之後，且經 g() 關掉 fsmonitor／hooks
 list_nested_git >"$WORK/nested.after"
-comm -13 "$WORK/nested.before" "$WORK/nested.after" >"$WORK/nested.new"
+nul_new "$WORK/nested.before" "$WORK/nested.after" >"$WORK/nested.new"
 list_ignored >"$WORK/ignored.after"
-comm -13 "$WORK/ignored.before" "$WORK/ignored.after" >"$WORK/ignored.new"
+nul_new "$WORK/ignored.before" "$WORK/ignored.after" >"$WORK/ignored.new"
 if [ -z "$VIOL" ] && [ -s "$WORK/nested.new" ]; then VIOL="agent created nested git repository"; fi
 if [ -z "$VIOL" ] && [ -s "$WORK/ignored.new" ]; then
-  VIOL="agent wrote gitignored file(s): $(head -n 3 "$WORK/ignored.new" | tr '\n' ' ')"
+  VIOL="agent wrote gitignored file(s): $(tr '\0' '\n' <"$WORK/ignored.new" | head -n 3 | tr '\n' ' ')"
 fi
 [ -z "$VIOL" ] || bail failed "$VIOL"
 # 逾時：已先完成上面的 .git manifest 比對與還原才執行任何 git 指令（discard_changes 內有 git）
@@ -578,6 +596,8 @@ validate_src() { # $1=原始路徑 $2=delete|move → NORM；失敗回 1 並設 
   local p
   p="$(norm_path "$1")" || { BAD="invalid path in $2: $(clip 80 "$1")"; return 1; }
   case "$p" in *.md) ;; *) BAD="not a .md file in $2: $(clip 80 "$p")"; return 1 ;; esac
+  if [ -L "$p" ]; then BAD="symlink in $2: $(clip 80 "$p")"; return 1; fi
+  if [ -d "$p" ]; then BAD="directory in $2: $(clip 80 "$p")"; return 1; fi
   tracked_regular "$p" || { BAD="not a tracked regular file in $2: $(clip 80 "$p")"; return 1; }
   if [ -n "$(printf '%s\0' "$p" | deny_hits)" ]; then BAD="forbidden path in $2: $(clip 80 "$p")"; return 1; fi
   if in_archive "$p"; then BAD="file in archive dir cannot be ${2}d: $(clip 80 "$p")"; return 1; fi
@@ -623,13 +643,14 @@ done
 
 # ---------- 暫存全部變更，取得變更清單 ----------
 g add -A -- . >/dev/null 2>&1 || bail failed "git add failed"
-if g diff --cached --quiet "$HEAD_BEFORE"; then
-  bail no_change "no documentation changes needed: $(clip 300 "$AGENT_SUMMARY")"
-fi
-# 子模組／gitlink 的任何變動、或出現符號連結（mode 120000）視為越界
+# 子模組／gitlink 的任何變動、或出現符號連結（mode 120000）視為越界。
+# 必須先於 no_change 判定：改 submodule 工作樹內的檔案不會有東西被 staged，先判 no_change 會漏掉這個越界。
 if ! g diff --ignore-submodules=none --quiet \
   || g diff --cached --raw --no-renames "$HEAD_BEFORE" | awk '{ if (substr($1, 2) == "160000" || $2 == "160000" || $2 == "120000") f = 1 } END { exit !f }'; then
   bail failed "agent changed a submodule, gitlink or symlink"
+fi
+if g diff --cached --quiet "$HEAD_BEFORE"; then
+  bail no_change "no documentation changes needed: $(clip 300 "$AGENT_SUMMARY")"
 fi
 NS_FILE="$WORK/name-status.bin"
 g diff --cached --name-status -M -z "$HEAD_BEFORE" >"$NS_FILE" || bail failed "git diff failed"
@@ -698,6 +719,7 @@ exec 3<&-
 NUM_FILE="$WORK/numstat.bin"
 g diff --cached --numstat -M -z "$HEAD_BEFORE" >"$NUM_FILE" || bail failed "git diff failed"
 LINE_COUNT=0
+BINARY=""
 exec 3<"$NUM_FILE"
 while IFS= read -r -d '' rec <&3; do
   add="${rec%%$'\t'*}"
@@ -706,10 +728,13 @@ while IFS= read -r -d '' rec <&3; do
   pth="${rest#*$'\t'}"
   if [ -z "$pth" ]; then IFS= read -r -d '' _old <&3; IFS= read -r -d '' pth <&3; fi
   grep -Fxqe "$pth" "$CONTENT_LIST" || continue
+  # git 視為二進位（例如含 NUL）的檔案 numstat 為「-」：行數無法計算，不能靜默當 0 行放行
+  if [ "$add" = "-" ] || [ "$rem" = "-" ]; then BINARY="$pth"; break; fi
   case "$add" in ''|*[!0-9]*) ;; *) LINE_COUNT=$((LINE_COUNT + add)) ;; esac
   case "$rem" in ''|*[!0-9]*) ;; *) LINE_COUNT=$((LINE_COUNT + rem)) ;; esac
 done
 exec 3<&-
+[ -z "$BINARY" ] || bail failed "agent wrote binary content in .md file: $(clip 80 "$BINARY")"
 if [ "$CONTENT_FILES" -gt "$MAX_FILES" ] || [ "$LINE_COUNT" -gt "$MAX_LINES" ]; then
   bail failed "change too large: $CONTENT_FILES files (max $MAX_FILES), $LINE_COUNT lines (max $MAX_LINES)"
 fi
