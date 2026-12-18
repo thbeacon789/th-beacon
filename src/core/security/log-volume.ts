@@ -45,27 +45,32 @@ export function evaluateLogVolume(
       continue
     }
 
-    const counts: number[] = []
+    // 基準＝每次掃描「最高那個小時」的中位數（平日尖峰）。
+    // 不用全部小時的中位數：離峰時段多的來源會把基準壓得很低，每天正常的尖峰都被當成暴增。
+    // 取中位數而非最大值，歷史中單次暴增不會墊高基準。
+    const peaks: number[] = []
     let scans = 0
     for (const snapshot of history) {
       let counted = false
+      let peak: number | undefined
       for (const h of snapshot) {
         if (h.source !== src.source || h.error || !h.hourly) continue
         counted = true
-        for (const hc of dedupeHours(h.hourly)) counts.push(hc.count)
+        for (const hc of dedupeHours(h.hourly)) peak = peak === undefined ? hc.count : Math.max(peak, hc.count)
       }
       if (counted) scans++
+      if (peak !== undefined) peaks.push(peak)
     }
 
     const hourly = dedupeHours(src.hourly)
-    if (scans < LOG_BASELINE_MIN_SCANS || counts.length === 0) {
+    if (scans < LOG_BASELINE_MIN_SCANS || peaks.length === 0) {
       insufficient = true
       logVolume.push({ ...src, hourly, anomalousHours: [] })
       continue
     }
 
     evaluatedSources.push(src.source)
-    const baseline = median(counts)
+    const baseline = median(peaks)
     const anomalous = hourly.filter(
       (h) => h.count > baseline * LOG_SPIKE_RATIO && h.count - baseline >= LOG_SPIKE_MIN_EXCESS,
     )
@@ -82,7 +87,7 @@ export function evaluateLogVolume(
     } else {
       const ratio = Math.max(...anomalous.map((h) => h.count / baseline))
       maxRatio = Math.max(maxRatio, ratio)
-      title = `${src.source} 在 ${range} 的 log 量為平常的 ${Math.round(ratio)} 倍`
+      title = `${src.source} 在 ${range} 的 log 量為平日尖峰的 ${Math.round(ratio)} 倍`
     }
     findings.push({
       check: 'logVolume',

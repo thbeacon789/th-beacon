@@ -217,14 +217,14 @@ describe('handleSecurityScan', () => {
     expect(store.listSecurityScans()[0].deps).toBeNull()
   })
 
-  it('hosted 帶 logVolume 三筆歷史後第四筆暴增（6 倍且多出 500 以上）→ logVolume 為 bad', async () => {
+  it('hosted 帶 logVolume 三筆歷史後第四筆暴增（30 倍且多出 2000 以上）→ logVolume 為 bad', async () => {
     // 歷史直接植入 store（handler 對 scannedAt 有 2 小時的下限）
     for (const d of ['2026-11-14', '2026-11-15', '2026-11-16']) {
       await seed(store, { kind: 'hosted', scannedAt: `${d}T09:00:00.000Z`, logVolume: [{ source: 'api', hourly: hours(d, 100) }] })
     }
     const p = payload({
       kind: 'hosted', inventory: undefined, deps: undefined,
-      logVolume: [{ source: 'api', hourly: hours('2026-11-18', 600) }],
+      logVolume: [{ source: 'api', hourly: hours('2026-11-18', 3000) }],
     })
     delete (p.checks as Record<string, unknown>).deps
     const res = await send(store, p)

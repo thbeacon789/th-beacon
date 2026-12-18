@@ -23,7 +23,7 @@ describe('evaluateLogVolume', () => {
   })
   it('hosted 帶來源時與 vm 走同一套評估：暴增為 bad', () => {
     const hist = [0, 1, 2].map(() => [src('web', [100, 100])])
-    const cur = [src('web', [100, 1000])]
+    const cur = [src('web', [100, 3000])]
     const h = evaluateLogVolume('hosted', cur, hist)
     const v = evaluateLogVolume('vm', cur, hist)
     expect(h.check.status).toBe('bad')
@@ -44,31 +44,31 @@ describe('evaluateLogVolume', () => {
     ])
     expect(r.evaluatedSources).toEqual(['a'])
   })
-  it('超過 5 倍且多 500 行以上判為 bad', () => {
-    const r = evaluateLogVolume('vm', [src('nginx', [100, 700, 100])], hist3([100, 100, 100]))
-    expect(r.check).toEqual({ status: 'bad', summary: '暴增 7 倍' })
+  it('超過 5 倍且多 2000 行以上判為 bad', () => {
+    const r = evaluateLogVolume('vm', [src('nginx', [100, 2500, 100])], hist3([100, 100, 100]))
+    expect(r.check).toEqual({ status: 'bad', summary: '暴增 25 倍' })
     expect(r.logVolume[0].anomalousHours).toEqual([H(1)])
     expect(r.findings).toEqual([{
       check: 'logVolume', key: 'nginx', severity: 'high',
-      title: 'nginx 在 01:00–02:00 UTC 的 log 量為平常的 7 倍',
+      title: 'nginx 在 01:00–02:00 UTC 的 log 量為平日尖峰的 25 倍',
       recommendation: '檢查該時段的存取紀錄與來源 IP，確認是攻擊、爬蟲或程式異常',
     }])
   })
   it('異常時段取最早到最晚異常小時的下一個整點', () => {
-    const r = evaluateLogVolume('vm', [src('nginx', [100, 700, 100, 800])], hist3([100, 100, 100, 100]))
+    const r = evaluateLogVolume('vm', [src('nginx', [100, 2500, 100, 3000])], hist3([100, 100, 100, 100]))
     expect(r.findings[0].title).toContain('01:00–04:00 UTC')
-    expect(r.check.summary).toBe('暴增 8 倍')
+    expect(r.check.summary).toBe('暴增 30 倍')
   })
-  it('超過 5 倍但未多 500 行不算異常', () => {
-    const r = evaluateLogVolume('vm', [src('nginx', [90])], hist3([10]))
+  it('超過 5 倍但未多 2000 行不算異常', () => {
+    const r = evaluateLogVolume('vm', [src('nginx', [1900])], hist3([100]))
     expect(r.check).toEqual({ status: 'ok', summary: '正常' })
     expect(r.findings).toEqual([])
   })
-  it('多 500 行但未達 5 倍不算異常', () => {
-    expect(evaluateLogVolume('vm', [src('nginx', [1600])], hist3([1000])).check.status).toBe('ok')
+  it('多 2000 行但未達 5 倍不算異常', () => {
+    expect(evaluateLogVolume('vm', [src('nginx', [3100])], hist3([1000])).check.status).toBe('ok')
   })
   it('恰為 5 倍不算異常（需嚴格大於）', () => {
-    expect(evaluateLogVolume('vm', [src('nginx', [1000])], hist3([200])).check.status).toBe('ok')
+    expect(evaluateLogVolume('vm', [src('nginx', [2500])], hist3([500])).check.status).toBe('ok')
   })
   it('歷史中標 error 的來源不計入基準筆數', () => {
     const history = [[src('nginx', [100])], [src('nginx', [100])], [{ source: 'nginx', error: true as const }]]
@@ -82,32 +82,52 @@ describe('evaluateLogVolume', () => {
   })
   it('其他來源有異常時仍為 bad', () => {
     const history = [0, 1, 2].map(() => [src('nginx', [100]), src('app', [100])])
-    const r = evaluateLogVolume('vm', [{ source: 'nginx', error: true }, src('app', [900])], history)
+    const r = evaluateLogVolume('vm', [{ source: 'nginx', error: true }, src('app', [2500])], history)
     expect(r.check.status).toBe('bad')
     expect(r.findings).toHaveLength(1)
   })
+  it('基準取每次掃描最高小時的中位數：平日尖峰不因離峰時段多而被當成暴增', () => {
+    // 每筆歷史離峰 10、尖峰 1000 → 基準 1000；3000 未達 5 倍
+    const r = evaluateLogVolume('vm', [src('nginx', [10, 10, 3000])], hist3([10, 10, 10, 1000]))
+    expect(r.check).toEqual({ status: 'ok', summary: '正常' })
+  })
+  it('歷史中單次暴增不會墊高基準', () => {
+    const history = [[src('nginx', [100])], [src('nginx', [100])], [src('nginx', [9000])]]
+    const r = evaluateLogVolume('vm', [src('nginx', [2500])], history)
+    expect(r.check).toEqual({ status: 'bad', summary: '暴增 25 倍' })
+  })
   it('基準為偶數個數取中間兩數平均', () => {
-    // 歷史每筆 [100,300] → 排序 100,100,100,300,300,300 → 中位數 200；1100 > 1000 且多 900
-    const r = evaluateLogVolume('vm', [src('nginx', [1100])], hist3([100, 300]))
-    expect(r.check).toEqual({ status: 'bad', summary: '暴增 6 倍' })
+    // 四筆歷史的尖峰 100,100,300,300 → 中位數 200；2400 > 1000 且多 2200
+    const history = [[src('nginx', [100])], [src('nginx', [50, 100])], [src('nginx', [300])], [src('nginx', [300, 20])]]
+    const r = evaluateLogVolume('vm', [src('nginx', [2400])], history)
+    expect(r.check).toEqual({ status: 'bad', summary: '暴增 12 倍' })
+  })
+  it('少量多行錯誤（13 次、每次 61 行）不算暴增', () => {
+    const r = evaluateLogVolume('vm', [src('api', [9, 802, 9])], [0, 1, 2].map(() => [src('api', [3, 61, 198])]))
+    expect(r.check).toEqual({ status: 'ok', summary: '正常' })
+  })
+  it('歷史來源沒有任何小時資料時不列入尖峰，仍算一次掃描', () => {
+    const history = [[src('nginx', [100])], [src('nginx', [100])], [src('nginx', [])]]
+    const r = evaluateLogVolume('vm', [src('nginx', [2500])], history)
+    expect(r.check).toEqual({ status: 'bad', summary: '暴增 25 倍' })
   })
   it('基準為 0 時 summary 寫「暴增」', () => {
-    const r = evaluateLogVolume('vm', [src('nginx', [600])], hist3([0]))
+    const r = evaluateLogVolume('vm', [src('nginx', [2000])], hist3([0]))
     expect(r.check).toEqual({ status: 'bad', summary: '暴增' })
   })
   it('基準為 0 的異常：title 為「暴增（平常幾乎為 0）」；與非 0 基準並存時 summary 仍為「暴增」', () => {
     const history = [0, 1, 2].map(() => [src('quiet', [0]), src('busy', [100])])
-    const r = evaluateLogVolume('vm', [src('quiet', [600]), src('busy', [900])], history)
+    const r = evaluateLogVolume('vm', [src('quiet', [2000]), src('busy', [2500])], history)
     expect(r.check).toEqual({ status: 'bad', summary: '暴增' })
     expect(r.findings.map((f) => f.title)).toEqual([
       'quiet 在 00:00–01:00 UTC 的 log 量暴增（平常幾乎為 0）',
-      'busy 在 00:00–01:00 UTC 的 log 量為平常的 9 倍',
+      'busy 在 00:00–01:00 UTC 的 log 量為平日尖峰的 25 倍',
     ])
   })
   it('歷史快照內 hour 重複時取最後一筆', () => {
     const dup: LogSourceVolume = { source: 'nginx', hourly: [{ hour: H(0), count: 10 }, { hour: H(0), count: 100 }] }
-    const r = evaluateLogVolume('vm', [src('nginx', [700])], [0, 1, 2].map(() => [dup]))
-    expect(r.check).toEqual({ status: 'bad', summary: '暴增 7 倍' })
+    const r = evaluateLogVolume('vm', [src('nginx', [2500])], [0, 1, 2].map(() => [dup]))
+    expect(r.check).toEqual({ status: 'bad', summary: '暴增 25 倍' })
   })
   it('重複的 hour 取最後一筆', () => {
     const cur: LogSourceVolume = { source: 'nginx', hourly: [{ hour: H(1), count: 9000 }, { hour: H(1), count: 100 }] }
