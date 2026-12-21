@@ -189,6 +189,8 @@ jobs:
           bash ../beacon/scripts/docs-refresh.sh "$MODE" | tee "$RUNNER_TEMP/docs-refresh.out"
           status="$(grep '^STATUS=' "$RUNNER_TEMP/docs-refresh.out" | tail -n 1 | cut -d= -f2-)" || status=""
           echo "status=$status" >> "$GITHUB_OUTPUT"
+          cost="$(grep '^COST_USD=' "$RUNNER_TEMP/docs-refresh.out" | tail -n 1 | cut -d= -f2-)" || cost=""
+          echo "cost=$cost" >> "$GITHUB_OUTPUT"
 
       # 心跳：成功失敗都要回報；未登記時端點回 404，不可讓 job 因此失敗。不傳 App 權杖。
       - name: 心跳
@@ -205,7 +207,19 @@ jobs:
           BEACON_URL="${BEACON_BASE_URL%/}/api/heartbeat" \
             bash beacon/scripts/heartbeat-to-beacon.sh docs-refresh "$status" "$RUN_URL" || true
 
-      # 放在心跳之後，讓失敗也有心跳可報
+      # 花費回報：獨立於 agent step，服務金鑰只在這裡出現（agent 看不到）。乾跑與失敗同樣回報；失敗不影響 job。
+      - name: 回報花費
+        if: always() && matrix.target.service != '' && steps.refresh.outputs.cost != ''
+        env:
+          REFRESH_COST: ${{ steps.refresh.outputs.cost }}
+          BEACON_BASE_URL: ${{ vars.BEACON_URL }}
+          BEACON_SERVICE: ${{ matrix.target.service }}
+          BEACON_SECRET: ${{ secrets[matrix.target.secretEnv] }}
+        run: |
+          BEACON_URL="${BEACON_BASE_URL%/}/api/ai-usage" \
+            bash beacon/scripts/ai-usage-to-beacon.sh ci_docs "$REFRESH_COST" || true
+
+      # 放在心跳與花費回報之後，讓失敗也有心跳可報
       - name: 依結果判定 job
         if: always()
         env:

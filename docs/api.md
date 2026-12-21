@@ -336,7 +336,7 @@ CI 端需要 `jq`、`openssl`、`curl`，且機器時鐘偏移不得超過 5 分
 
 ## 7. `POST /api/ai-usage` — AI 用量回報
 
-CI 的 AI 診斷（`diagnose-e2e-failure.sh`）或 CI 開 PR 的 AI 呼叫，把這次用掉的 token 或金額回報給 th-beacon，供統計頁累計花費。**一次請求一筆紀錄**；不需要另外登記名稱，只要服務本身已登記且有金鑰。
+CI 的 AI 診斷（`diagnose-e2e-failure.sh`）、CI 開 PR、資安判讀或每週文件更新（`ci_docs`，由 `scripts/ai-usage-to-beacon.sh` 只帶金額回報）的 AI 呼叫，把這次用掉的 token 或金額回報給 th-beacon，供統計頁累計花費。**一次請求一筆紀錄**；不需要另外登記名稱，只要服務本身已登記且有金鑰。
 
 驗證：headers 與簽章算法同 §1。
 
@@ -344,7 +344,7 @@ CI 的 AI 診斷（`diagnose-e2e-failure.sh`）或 CI 開 PR 的 AI 呼叫，把
 
 ```jsonc
 {
-  "source": "ci_diagnosis",            // 必填，僅 "ci_diagnosis" | "ci_pr" | "ci_security"
+  "source": "ci_diagnosis",            // 必填，僅 "ci_diagnosis" | "ci_pr" | "ci_security" | "ci_docs"
   "model": "claude-sonnet-5-5",        // 選填，1–100 字；有登記單價的 model 才會自動換算金額
   "inputTokens": 1234,                 // 選填，非負整數
   "outputTokens": 321,                 // 選填，非負整數

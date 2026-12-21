@@ -245,6 +245,7 @@ describe('rowToAiJudgment', () => {
     expect(() => rowToAiJudgment({ ...jRow, source: 'bogus' })).toThrow('invalid ai judgment source')
     expect(() => narrowAiUsageSource('bogus')).toThrow('invalid ai usage source')
     expect(narrowAiUsageSource('ci_pr')).toBe('ci_pr')
+    expect(narrowAiUsageSource('ci_docs')).toBe('ci_docs')
   })
 })
 

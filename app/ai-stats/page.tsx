@@ -3,18 +3,13 @@ import { createServerStore } from '@/store/server'
 import { getAiStats } from '@/web/ai-stats-queries'
 import { TrendChart } from '@/web/ai-stats-charts'
 import type { AiStatsView, Rate } from '@/core/ai-stats'
+import { AI_TASK } from '@/core/ai-task'
 import type { AiUsageSource, Severity } from '@/core/types'
 
 export const dynamic = 'force-dynamic'
 
 const MONTHS = 6
 const SEVERITIES: Severity[] = ['P0', 'P1', 'P2']
-const SOURCE_LABEL: Record<AiUsageSource, string> = {
-  server_triage: '伺服器判級',
-  ci_diagnosis: 'CI 診斷',
-  ci_pr: 'CI 開 PR',
-  ci_security: 'CI 資安判讀',
-}
 
 const usd = (v: number) => `$${v.toFixed(2)}`
 
@@ -161,9 +156,9 @@ export default async function AiStatsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {(Object.keys(SOURCE_LABEL) as AiUsageSource[]).map((src) => (
+                  {(Object.keys(AI_TASK) as AiUsageSource[]).map((src) => (
                     <tr key={src}>
-                      <td>{SOURCE_LABEL[src]}</td>
+                      <td>{AI_TASK[src].label}</td>
                       <td>{usd(stats.costBySource[src].costUsd)}</td>
                       <td>{stats.costBySource[src].unpricedCount}</td>
                     </tr>

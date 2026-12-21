@@ -74,6 +74,7 @@ const SOURCE_SET: Record<AiUsageSource, true> = {
   ci_diagnosis: true,
   ci_pr: true,
   ci_security: true,
+  ci_docs: true,
 }
 const SOURCES = Object.keys(SOURCE_SET) as AiUsageSource[]
 const SEVERITY_RANK: Record<Severity, number> = { P0: 0, P1: 1, P2: 2 }

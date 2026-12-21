@@ -72,6 +72,7 @@ describe('花費', () => {
     const v = run([], [u({ source: 'ci_pr', costUsd: 2 }), u({ source: 'ci_pr', costUsd: null })])
     expect(Object.keys(v.costBySource).sort()).toEqual([
       'ci_diagnosis',
+      'ci_docs',
       'ci_pr',
       'ci_security',
       'server_triage',
@@ -79,6 +80,7 @@ describe('花費', () => {
     expect(v.costBySource.ci_pr).toEqual({ costUsd: 2, unpricedCount: 1 })
     expect(v.costBySource.server_triage).toEqual({ costUsd: 0, unpricedCount: 0 })
     expect(v.costBySource.ci_security).toEqual({ costUsd: 0, unpricedCount: 0 })
+    expect(v.costBySource.ci_docs).toEqual({ costUsd: 0, unpricedCount: 0 })
   })
   it('ci_security 的用量計入該來源（未定價者計數）', () => {
     const v = run(

@@ -1,5 +1,5 @@
 export interface AiUsageReport {
-  source: 'ci_diagnosis' | 'ci_pr' | 'ci_security'
+  source: 'ci_diagnosis' | 'ci_pr' | 'ci_security' | 'ci_docs'
   model: string | null
   inputTokens: number | null
   outputTokens: number | null
@@ -8,7 +8,7 @@ export interface AiUsageReport {
 
 type ParseResult = { ok: true; value: AiUsageReport } | { ok: false; errors: string[] }
 
-const SOURCES = ['ci_diagnosis', 'ci_pr', 'ci_security'] as const
+const SOURCES = ['ci_diagnosis', 'ci_pr', 'ci_security', 'ci_docs'] as const
 const MODEL_MAX = 100
 const TOKENS_MAX = 2_147_483_647 // int4
 const COST_MAX_EXCLUSIVE = 1_000_000 // numeric(12,6)

@@ -22,7 +22,7 @@
 
 - 不自動合併 PR。
 - 不改任何非 Markdown 檔（程式碼註解、設定檔、OpenAPI 等都不碰）。
-- 不把費用回報到 `/ai-stats`（`ai_usage.source` 目前只有三種值，新增需要 migration；本版只把費用印在 job summary）。
+- ~~不把費用回報到 `/ai-stats`~~（**已由 `2026-12-21-ai-usage-runs-design.md` 取代**：新增 `ci_docs` 來源，由 `scripts/ai-usage-to-beacon.sh` 回報；以下為當時的理由：`ai_usage.source` 目前只有三種值，新增需要 migration；本版只把費用印在 job summary）。
 - 不重構 `scripts/ai-fix-e2e-failure.sh`（它被其他 repo 以釘選 SHA 使用，且修復路徑尚未在 CI 實跑驗收，動它風險不對等）。
 - 不產生全新的文件體系（不替沒有 README 的專案從零寫一套）；只維護既有文件，必要時補上明顯缺漏的段落。
 

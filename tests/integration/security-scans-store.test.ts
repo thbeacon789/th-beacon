@@ -102,4 +102,9 @@ describe('SupabaseStore 資安掃描', () => {
     const r = await store.recordAiUsage({ serviceId, source: 'ci_security', model: 'm', inputTokens: 1, outputTokens: 1, costUsd: null, occurredAt: '2026-11-18T00:00:00.000Z' })
     expect(r.id).toBeTruthy()
   })
+
+  it("recordAiUsage 以 source: 'ci_docs' 寫入成功", async () => {
+    const r = await store.recordAiUsage({ serviceId, source: 'ci_docs', model: null, inputTokens: null, outputTokens: null, costUsd: 0.95, occurredAt: '2026-12-21T00:00:00.000Z' })
+    expect(r.id).toBeTruthy()
+  })
 })
