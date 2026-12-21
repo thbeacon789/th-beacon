@@ -172,7 +172,7 @@ export default async function AiStatsPage({
                   <tbody>
                     {runsPage.rows.map((r, i) => (
                       <tr key={`${(runsPage.page - 1) * RUNS_PAGE_SIZE + i}-${r.occurredAt}`}>
-                        <td>{formatDateTime(r.occurredAt)}</td>
+                        <td className="cell-time">{formatDateTime(r.occurredAt)}</td>
                         <td>{r.serviceName}</td>
                         <td>{AI_TASK[r.source].label}</td>
                         <td>{AI_TASK[r.source].frequency}</td>
