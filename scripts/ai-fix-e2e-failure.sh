@@ -521,8 +521,25 @@ restore_git_meta() {
   done
   if [ -e "$SNAP/objects/info" ]; then mkdir -p "$GITDIR/objects"; cp -RPp "$SNAP/objects/info" "$GITDIR/objects/info"; fi
 }
-list_nested_git() { find . -path ./.git -prune -o -name .git -print -prune 2>/dev/null | LC_ALL=C sort; }
-list_ignored() { g ls-files -o -i --exclude-standard -z 2>/dev/null | tr '\0' '\n' | LC_ALL=C sort; }
+# 兩份清單一律以 NUL 分隔：檔名由 agent 控制、可含換行，以換行切分會讓 discard 的 rm 打到 repo 外
+list_nested_git() { find . -path ./.git -prune -o -name .git -print0 -prune 2>/dev/null; }
+list_ignored() { g ls-files -o -i --exclude-standard -z 2>/dev/null; }
+# 差集（NUL 分隔）：$2 有而 $1 沒有的項目 → stdout（NUL 分隔）
+nul_new() {
+  perl -e '
+    $/ = "\0";
+    open(my $b, "<", $ARGV[0]) or die; my %seen;
+    while (<$b>) { chomp; $seen{$_} = 1 }
+    open(my $a, "<", $ARGV[1]) or die;
+    while (<$a>) { chomp; print "$_\0" unless $seen{$_} }
+  ' "$1" "$2"
+}
+# discard 時 rm 前的最後防線：只接受「相對路徑、無 .. 區段」（檔名本身可含換行，那是單一名稱，不會被拆開）
+safe_rel() { # $1=路徑
+  case "$1" in ''|/*) return 1 ;; esac
+  case "/$1/" in */../*) return 1 ;; esac
+  return 0
+}
 
 mkdir -p "$SNAP"
 top_entries0 "$GITDIR" | while IFS= read -r -d '' p; do cp -RPp "$p" "$SNAP/${p##*/}"; done
@@ -626,23 +643,23 @@ if [ -z "$VIOL" ]; then
 fi
 # 以下 git 指令都在還原設定之後，且經 g() 關掉 fsmonitor／hooks
 list_nested_git >"$WORK/nested.after"
-comm -13 "$WORK/nested.before" "$WORK/nested.after" >"$WORK/nested.new"
+nul_new "$WORK/nested.before" "$WORK/nested.after" >"$WORK/nested.new"
 list_ignored >"$WORK/ignored.after"
-comm -13 "$WORK/ignored.before" "$WORK/ignored.after" >"$WORK/ignored.new"
+nul_new "$WORK/ignored.before" "$WORK/ignored.after" >"$WORK/ignored.new"
 # 完整 log 暫放目錄：快照比對所需的清單都已取得，立刻刪除（先於 git add／越界檢查／改動統計；agent 若把它換成符號連結，rm -rf 只刪連結本身）
 if [ -n "$LOGS_STAGED" ]; then rm -rf -- "$LOGS_DIR"; LOGS_STAGED=""; fi
 if [ -z "$VIOL" ] && [ -s "$WORK/nested.new" ]; then VIOL="agent created nested git repository"; fi
 if [ -z "$VIOL" ] && [ -s "$WORK/ignored.new" ]; then
-  VIOL="agent wrote gitignored file(s): $(head -n 3 "$WORK/ignored.new" | tr '\n' ' ')"
+  VIOL="agent wrote gitignored file(s): $(tr '\0' '\n' <"$WORK/ignored.new" | head -n 3 | tr '\n' ' ')"
 fi
 
 # 丟棄 agent 的所有改動：新的巢狀 .git、追蹤／未追蹤檔、新出現的被忽略檔（只刪新檔，不用 clean -x 以免刪掉 job 既有產物）
 discard_changes() {
-  while IFS= read -r np; do [ -n "$np" ] && rm -rf -- "$np"; done <"$WORK/nested.new"
+  while IFS= read -r -d '' np; do safe_rel "$np" && rm -rf -- "$np"; done <"$WORK/nested.new"
   g reset --hard -q HEAD >/dev/null 2>&1
   g clean -ffdq >/dev/null 2>&1
-  while IFS= read -r ip; do
-    [ -n "$ip" ] || continue
+  while IFS= read -r -d '' ip; do
+    safe_rel "$ip" || continue
     rm -f -- "$ip"
     rmdir -- "$(dirname "$ip")" 2>/dev/null
   done <"$WORK/ignored.new"

@@ -744,6 +744,35 @@ describe('ai-fix-e2e-failure.sh', () => {
       expect(fs.existsSync(path.join(repo, 'sub/.git'))).toBe(false)
     })
 
+    // agent 可控的檔名含換行時，不可讓 discard 的 rm 打到 repo 外（清單須以 NUL 分隔）
+    it('被忽略檔的檔名含換行且其中一行指向 repo 外的哨兵檔 → failed，哨兵檔仍在', async () => {
+      put('.gitignore', 'build/\n')
+      sh(repo, 'add', '.gitignore')
+      sh(repo, 'commit', '-m', 'ignore build')
+      const sentinel = path.join(dir, 'sentinel-ignored')
+      fs.writeFileSync(sentinel, 'keep me')
+      const evil = `build/x\n${sentinel}\ny.txt`
+      setPlan({ writes: { [evil]: 'x\n', 'app/Login.kt': 'x\n' }, stdout: successOut() })
+      const r = await run()
+      expect(r.stdout).toContain('STATUS=failed')
+      expect(r.stdout).toContain('gitignored')
+      expect(fs.readFileSync(sentinel, 'utf8')).toBe('keep me')
+      expect(fs.existsSync(path.join(repo, evil))).toBe(false) // 檔案本身已刪（空的上層目錄會留下，無害）
+      expect(porcelain()).toBe('')
+    })
+
+    it('巢狀 .git 的目錄名含換行且其中一行指向 repo 外的目錄 → failed，目錄仍在', async () => {
+      const sentDir = path.join(dir, 'sentinel-dir')
+      fs.mkdirSync(sentDir)
+      fs.writeFileSync(path.join(sentDir, 'f'), 'keep me')
+      setPlan({ writes: { [`sub/a\n${sentDir}\nb/.git/HEAD`]: 'ref: refs/heads/x\n' }, stdout: successOut() })
+      const r = await run()
+      expect(r.stdout).toContain('STATUS=failed')
+      expect(r.stdout).toContain('nested git')
+      expect(fs.readFileSync(path.join(sentDir, 'f'), 'utf8')).toBe('keep me')
+      expect(porcelain()).toBe('')
+    })
+
     it('被 gitignore 的新檔視為越界並刪除；執行前已存在的被忽略檔保留', async () => {
       put('.gitignore', '.env*\nbuild/\n')
       sh(repo, 'add', '.gitignore')
