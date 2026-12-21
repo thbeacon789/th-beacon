@@ -1,9 +1,12 @@
+import Link from 'next/link'
 import { requireUser } from '@/web/supabase-server'
 import { createServerStore } from '@/store/server'
 import { getAiStats } from '@/web/ai-stats-queries'
 import { TrendChart } from '@/web/ai-stats-charts'
 import type { AiStatsView, Rate } from '@/core/ai-stats'
 import { AI_TASK } from '@/core/ai-task'
+import { formatDateTime } from '@/web/format'
+import { paginateRuns, formatRunCost, RUNS_PAGE_SIZE } from '@/web/ai-runs-view'
 import type { AiUsageSource, Severity } from '@/core/types'
 
 export const dynamic = 'force-dynamic'
@@ -55,11 +58,17 @@ function Cards({ s }: { s: AiStatsView['summary'] }) {
   )
 }
 
-export default async function AiStatsPage() {
+export default async function AiStatsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string | string[] }>
+}) {
   const [, stats] = await Promise.all([
     requireUser(),
     getAiStats(createServerStore().rawClient(), new Date(), MONTHS),
   ])
+  const { page: rawPage } = await searchParams
+  const runsPage = paginateRuns(stats.runs, rawPage)
   const empty = stats.services.length === 0 && stats.monthly.every((m) => m.costUsd === 0 && m.unpricedCount === 0)
 
   return (
@@ -142,6 +151,56 @@ export default async function AiStatsPage() {
                 </tbody>
               </table>
             </div>
+          </section>
+
+          <section className="ai-stats-section" id="runs">
+            <h2>每次花費</h2>
+            {stats.runs.length === 0 ? (
+              <p className="hint">尚無花費紀錄</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="ai-stats-table ai-stats-runs">
+                  <thead>
+                    <tr>
+                      <th>時間</th>
+                      <th>服務</th>
+                      <th>任務類型</th>
+                      <th>執行頻率</th>
+                      <th>花費</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {runsPage.rows.map((r, i) => (
+                      <tr key={`${(runsPage.page - 1) * RUNS_PAGE_SIZE + i}-${r.occurredAt}`}>
+                        <td>{formatDateTime(r.occurredAt)}</td>
+                        <td>{r.serviceName}</td>
+                        <td>{AI_TASK[r.source].label}</td>
+                        <td>{AI_TASK[r.source].frequency}</td>
+                        <td>{formatRunCost(r.costUsd)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {runsPage.totalPages > 1 && (
+              <nav className="ai-stats-pager" aria-label="每次花費分頁">
+                {runsPage.page > 1 && (
+                  <Link className="btn" href={`?page=${runsPage.page - 1}#runs`}>
+                    較新
+                  </Link>
+                )}
+                <span>
+                  第 {runsPage.page}／{runsPage.totalPages} 頁，共 {stats.runs.length} 筆
+                </span>
+                {runsPage.page < runsPage.totalPages && (
+                  <Link className="btn" href={`?page=${runsPage.page + 1}#runs`}>
+                    較舊
+                  </Link>
+                )}
+              </nav>
+            )}
+            <p className="hint">執行頻率為該任務的排程設定，手動觸發的也依此標示</p>
           </section>
 
           <section className="ai-stats-section">

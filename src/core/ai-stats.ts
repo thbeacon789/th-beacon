@@ -27,6 +27,14 @@ export interface UsageStatRow {
   occurredAt: string
 }
 
+/** 每次 AI 花費的一筆明細（對應一列 ai_usage） */
+export interface UsageRun {
+  serviceName: string
+  source: AiUsageSource
+  costUsd: number | null
+  occurredAt: string
+}
+
 export interface TrendPoint {
   costUsd: number
   unpricedCount: number
@@ -42,6 +50,8 @@ export interface AiStatsView {
     category: Rate
     labelRate: Rate
   }
+  /** 視窗內每次花費，依 occurredAt 新到舊 */
+  runs: UsageRun[]
   costBySource: Record<AiUsageSource, { costUsd: number; unpricedCount: number }>
   models: string[]
   monthly: Array<{ month: string } & TrendPoint>
@@ -302,6 +312,15 @@ export function computeAiStats(input: {
     return a.name < b.name ? -1 : a.name > b.name ? 1 : 0
   })
 
+  const runs: UsageRun[] = usage
+    .map((r) => ({
+      serviceName: names.get(r.serviceId) ?? '(unknown)',
+      source: r.source,
+      costUsd: r.costUsd,
+      occurredAt: r.occurredAt,
+    }))
+    .sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt))
+
   return {
     windowMonths: input.months,
     summary: {
@@ -311,6 +330,7 @@ export function computeAiStats(input: {
       category: rate(total.catCorrect, total.catTotal),
       labelRate: rate(labeledCount, judgments.length),
     },
+    runs,
     costBySource,
     models: [...models].sort(),
     monthly,

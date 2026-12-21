@@ -240,3 +240,33 @@ describe('weekly', () => {
     expect(prev.byModel.b).toBeUndefined()
   })
 })
+
+describe('runs（每次花費明細）', () => {
+  it('依 occurredAt 新到舊，以時間值比較（不同時區格式也正確）', () => {
+    const v = run([], [
+      u({ occurredAt: '2026-11-05T00:00:00Z' }),
+      u({ occurredAt: '2026-11-07T00:00:00Z' }),
+      // 字串較大但時間較早：+08:00 的 11-06 12:00 = 11-06T04:00Z
+      u({ occurredAt: '2026-11-06T12:00:00+08:00' }),
+    ])
+    expect(v.runs.map((r) => Date.parse(r.occurredAt))).toEqual([
+      Date.parse('2026-11-07T00:00:00Z'),
+      Date.parse('2026-11-06T04:00:00Z'),
+      Date.parse('2026-11-05T00:00:00Z'),
+    ])
+  })
+  it('視窗外的列不出現', () => {
+    const v = run([], [u({ occurredAt: '2026-05-01T00:00:00Z' }), u({ occurredAt: '2026-11-01T00:00:00Z' })])
+    expect(v.runs).toHaveLength(1)
+  })
+  it('未知服務為 (unknown)，並帶出 serviceName／source', () => {
+    const v = run([], [u({ serviceId: 'zzz', source: 'ci_docs' }), u({ serviceId: 's2' })])
+    const names = v.runs.map((r) => r.serviceName).sort()
+    expect(names).toEqual(['(unknown)', 'beta'])
+    expect(v.runs.find((r) => r.serviceName === '(unknown)')!.source).toBe('ci_docs')
+  })
+  it('costUsd null 保留 null', () => {
+    const v = run([], [u({ costUsd: null }), u({ costUsd: 0 })])
+    expect(v.runs.map((r) => r.costUsd).sort()).toEqual([0, null])
+  })
+})

@@ -1699,6 +1699,18 @@ tr.is-closed .badge {
 .ai-stats-table {
   min-width: 36rem;
 }
+.ai-stats-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+  color: var(--fg-muted);
+}
+.ai-stats-runs td:last-child {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 @media (max-width: 40rem) {
   .ai-stats-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
