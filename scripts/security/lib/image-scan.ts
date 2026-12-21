@@ -14,7 +14,10 @@ export interface ImageScanRunner {
 const GCLOUD_AUTH_KEYS = ['GOOGLE_APPLICATION_CREDENTIALS']
 const RMI_TIMEOUT_MS = 60 * 1000
 // 倉庫明確回報沒有這個 manifest（registry API 的 MANIFEST_UNKNOWN）。只拿 stderr 做這個固定樣式比對，原文不外傳。
-const MANIFEST_MISSING_RE = /manifest unknown/i
+// docker 的訊息依 image store 而異：舊的 graphdriver 印「manifest unknown」；containerd image store
+// （GitHub runner 目前的預設）印「failed to resolve reference "<ref>": <ref>: not found」。
+// 後者錨定行尾的「: not found」，權限類錯誤（pull access denied…）不會落在這裡。
+const MANIFEST_MISSING_RE = /manifest unknown|failed to resolve reference .*: not found\s*$/im
 
 /**
  * 映像檔拉取／掃描子行程的最小環境：不展開 process.env，秘密（BEACON_SECRET、ANTHROPIC_*、OIDC 權杖、GCP_*）不外流。

@@ -95,6 +95,14 @@ describe('dockerOsvRunner：docker pull 失敗的原因', () => {
     expect(runWith('echo "Error response from daemon: manifest for a/a@sha256:x not found: manifest unknown: Requested entity was not found." >&2; exit 1'))
       .toBe(IMAGE_MISSING_ERROR)
   })
+  it('containerd image store 的訊息（failed to resolve reference … not found）同樣判為「映像檔版本已不在倉庫」', () => {
+    expect(runWith('echo "Error response from daemon: failed to resolve reference \\"a/a@sha256:x\\": a/a@sha256:x: not found" >&2; exit 1'))
+      .toBe(IMAGE_MISSING_ERROR)
+  })
+  it('containerd image store 的權限錯誤不可誤判為版本不在倉庫', () => {
+    expect(runWith('echo "Error response from daemon: failed to resolve reference \\"a/a@sha256:x\\": pull access denied, repository does not exist or may require authorization: authorization failed" >&2; exit 1'))
+      .toBe('docker pull 失敗（exit 1）')
+  })
   it('其他失敗（如權限不足）維持原本的訊息', () => {
     expect(runWith('echo "denied: Permission denied" >&2; exit 1')).toBe('docker pull 失敗（exit 1）')
   })
