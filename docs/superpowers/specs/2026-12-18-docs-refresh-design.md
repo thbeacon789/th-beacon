@@ -98,6 +98,7 @@ th-beacon/.github/workflows/docs-refresh.yml（每週一次／手動）
 - 目標 repo 的寫入權杖由 `actions/create-github-app-token` 產生，限定單一目標 repo；只傳給腳本，不傳給 agent。
 - `concurrency` 以目標 repo 為 group，不取消進行中的 run。
 - 尾端心跳 step 用 `if: always()`，心跳名稱 `docs-refresh`；未登記回 404 不讓 job 失敗。
+- **審核通知**（2026-12-21 追加）：`STATUS=pr_opened` 時，`通知負責人審核` step 以 `scripts/docs-pr-to-beacon.sh` 呼叫 `POST /api/docs-pr`（`docs/api.md` §10），由 th-beacon 在 Discord 告警頻道 tag 該 `service` 的全部負責人。只送 PR 與 run 網址；agent 產生的文字不進 Discord。乾跑、`skipped`、`no_change`、`failed` 不通知；通知失敗不影響 job。
 
 ### 5.3 腳本 `scripts/docs-refresh.sh`
 

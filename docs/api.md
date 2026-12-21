@@ -9,15 +9,16 @@
 | `/api/ai-usage` | POST | 每服務 HMAC | 回報 AI 用量（token 或金額） |
 | `/api/ai-fix` | POST | 每服務 HMAC | 回報 CI 的 AI 修復 PR 結果 |
 | `/api/security-scan` | POST | 每服務 HMAC | 推送每日資安掃描快照（集中式掃描器用） |
+| `/api/docs-pr` | POST | 每服務 HMAC | 文件更新 PR 開出後，在 Discord tag 負責人請求審核 |
 | `/api/poll/services` | GET | Cron Bearer token | 服務輪詢 ＋ 心跳逾期掃描（內部用） |
 
-實作位置：`app/api/ingest/route.ts`、`app/api/heartbeat/route.ts`、`app/api/ai-usage/route.ts`、`app/api/ai-fix/route.ts`、`app/api/security-scan/route.ts`、`app/api/poll/services/route.ts`。
+實作位置：`app/api/ingest/route.ts`、`app/api/heartbeat/route.ts`、`app/api/ai-usage/route.ts`、`app/api/ai-fix/route.ts`、`app/api/security-scan/route.ts`、`app/api/docs-pr/route.ts`、`app/api/poll/services/route.ts`。
 
 ---
 
 ## 1. HMAC 驗證（ingest 與 heartbeat 共用）
 
-五個推送端點（ingest、heartbeat、ai-usage、ai-fix、security-scan）的驗證邏輯完全相同（`src/ingest/hmac.ts:16`）。
+六個推送端點（ingest、heartbeat、ai-usage、ai-fix、security-scan、docs-pr）的驗證邏輯完全相同（`src/ingest/hmac.ts:16`）。
 
 ### 必要 headers
 
@@ -627,3 +628,50 @@ curl -sS --fail-with-body -X POST https://th-beacon.vercel.app/api/security-scan
   -H "X-Beacon-Signature: sha256=$SIG" \
   -d "$BODY"
 ```
+
+---
+
+## 10. `POST /api/docs-pr` — 文件更新 PR 審核請求
+
+文件例行更新（`scripts/docs-refresh.sh`）開出 PR 後，由 workflow 呼叫：伺服器在 Discord 告警頻道發一則訊息，@ 該服務的所有負責人，請他們審核 PR。**不寫資料庫、不進 issue 管線、不寫 `notifications` 表**，只發訊息。
+
+驗證：headers 與簽章算法同 §1。實作：`app/api/docs-pr/route.ts`、`src/docs-pr/handle-docs-pr.ts`、`src/docs-pr/payload.ts`、`src/docs-pr/message.ts`。CI 端腳本：`scripts/docs-pr-to-beacon.sh <prUrl> [runUrl]`。
+
+### Request body
+
+```jsonc
+{
+  "prUrl": "https://github.com/o/r/pull/12",                              // 必填
+  "runUrl": "https://github.com/thbeacon789/th-beacon/actions/runs/42"    // 選填
+}
+```
+
+- `prUrl` 規則同 §8：只接受 `https://github.com/<owner>/<repo>/pull/<數字>`，不符回 422。
+- `runUrl` **比 §3 嚴格**：只接受 `https://github.com/<owner>/<repo>/actions/runs/<數字>`；不符時只丟棄該欄位，不擋整包回報。（這則訊息會 tag 人，不放行任意網域的連結。）
+- **不收任何自由文字**（沒有 `summary`）：PR 內容出自 AI agent，不可信的文字不進 Discord。多餘欄位一律忽略。
+
+### 成功回應 `201`
+
+```json
+{ "notified": true }
+```
+
+`notified` 表示訊息是否實際送出。發送失敗、或伺服器沒有任何可用的 Discord 管道時仍回 201，`notified` 為 `false`。
+
+### 通知規則
+
+- 訊息內容：`📚 文件更新 PR 待審核 — <服務名稱>`、PR 網址、（有的話）CI run 網址；開頭 @ 該服務登記的全部負責人，`allowed_mentions` 只放行這些 id。服務沒有登記負責人時照發、不 tag。
+- 發送管道：bot 模式（§6 四個環境變數齊全）發到 `DISCORD_ALERT_CHANNEL_ID`；否則走該服務的 `discord_webhook_url`，再否則走全域 `DISCORD_WEBHOOK_URL`。
+- **不去重**：每次合法請求都會發一則。`docs-refresh.sh` 在已有未關閉的 PR 時會跳過、不再開 PR，所以正常情況下每個 PR 只通知一次。
+
+### 已知限制
+
+持有該服務 HMAC 金鑰的人可以不限次數呼叫，每次都會 tag 全部負責人，並附上任意符合格式的 GitHub PR 網址（包含別人從 fork 對同一個 repo 開的 PR，網址外觀與 beacon 開的 PR 無從分辨）；同一個簽章在時間戳的有效視窗內也可重放。伺服器不去重、不留紀錄。收到通知時，以 PR 的作者是否為 beacon 的 GitHub App、分支是否為 `beacon/docs-refresh` 為準。
+
+### 錯誤回應
+
+| 狀態 | Body | 情境 |
+| --- | --- | --- |
+| `401` | `{"error":"unauthorized"}` | 見 §1 |
+| `400` | `{"error":"invalid JSON"}` | body 不是合法 JSON |
+| `422` | `{"error":"invalid payload","details":[...]}` | payload 非物件，或 `prUrl` 缺漏／格式不符 |

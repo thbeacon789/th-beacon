@@ -1747,6 +1747,28 @@ describe('docs-refresh 目標清單與 workflow', () => {
     expect(step).not.toContain('GH_TOKEN')
   })
 
+  it('通知負責人審核 step：只在有 pr_url 時執行、位於依結果判定 job 之前、不帶 App 權杖', () => {
+    const iNotify = WF.indexOf('- name: 通知負責人審核')
+    const iFinal = WF.indexOf('- name: 依結果判定 job')
+    expect(iNotify).toBeGreaterThan(WF.indexOf('- name: 文件更新'))
+    expect(iFinal).toBeGreaterThan(iNotify)
+    const step = WF.slice(iNotify, iFinal)
+    expect(step).toContain("steps.refresh.outputs.pr_url != ''")
+    expect(step).toContain("matrix.target.service != ''")
+    expect(step).toContain('beacon/scripts/docs-pr-to-beacon.sh "$PR_URL" "$RUN_URL"')
+    expect(step).toContain('/api/docs-pr')
+    expect(step).toContain('|| true')
+    expect(step).not.toContain('app-token')
+    expect(step).not.toContain('GH_TOKEN')
+  })
+
+  it('pr_url 輸出：只在 STATUS=pr_opened 時取 SUMMARY，且須符合 PR 網址格式', () => {
+    const step = WF.slice(WF.indexOf('- name: 文件更新'), WF.indexOf('- name: 心跳'))
+    expect(step).toContain('if [ "$status" = "pr_opened" ]; then')
+    expect(step).toContain("'^https://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$'")
+    expect(step).toMatch(/echo "pr_url=\$pr_url" >> "\$GITHUB_OUTPUT"/)
+  })
+
   it('文件更新 step 不含 BEACON_SECRET，且輸出 cost', () => {
     const iRefresh = WF.indexOf('- name: 文件更新')
     const iHb = WF.indexOf('- name: 心跳')

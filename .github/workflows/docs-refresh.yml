@@ -191,6 +191,13 @@ jobs:
           echo "status=$status" >> "$GITHUB_OUTPUT"
           cost="$(grep '^COST_USD=' "$RUNNER_TEMP/docs-refresh.out" | tail -n 1 | cut -d= -f2-)" || cost=""
           echo "cost=$cost" >> "$GITHUB_OUTPUT"
+          # PR 網址：只有 pr_opened 時 SUMMARY 才是網址；格式不符一律留空（伺服器端會再驗一次）
+          pr_url=""
+          if [ "$status" = "pr_opened" ]; then
+            pr_url="$(grep '^SUMMARY=' "$RUNNER_TEMP/docs-refresh.out" | tail -n 1 | cut -d= -f2-)" || pr_url=""
+            if ! printf '%s' "$pr_url" | grep -Eq '^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$'; then pr_url=""; fi
+          fi
+          echo "pr_url=$pr_url" >> "$GITHUB_OUTPUT"
 
       # 心跳：成功失敗都要回報；未登記時端點回 404，不可讓 job 因此失敗。不傳 App 權杖。
       - name: 心跳
@@ -218,6 +225,20 @@ jobs:
         run: |
           BEACON_URL="${BEACON_BASE_URL%/}/api/ai-usage" \
             bash beacon/scripts/ai-usage-to-beacon.sh ci_docs "$REFRESH_COST" || true
+
+      # 審核請求：PR 開出後請 beacon 在 Discord 告警頻道 tag 該服務的負責人。只送 PR 與 run 網址，不送 agent 產生的任何文字。
+      # 服務金鑰只在這裡出現（agent 看不到）；失敗不影響 job。
+      - name: 通知負責人審核
+        if: always() && matrix.target.service != '' && steps.refresh.outputs.pr_url != ''
+        env:
+          PR_URL: ${{ steps.refresh.outputs.pr_url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BEACON_BASE_URL: ${{ vars.BEACON_URL }}
+          BEACON_SERVICE: ${{ matrix.target.service }}
+          BEACON_SECRET: ${{ secrets[matrix.target.secretEnv] }}
+        run: |
+          BEACON_URL="${BEACON_BASE_URL%/}/api/docs-pr" \
+            bash beacon/scripts/docs-pr-to-beacon.sh "$PR_URL" "$RUN_URL" || true
 
       # 放在心跳與花費回報之後，讓失敗也有心跳可報
       - name: 依結果判定 job
