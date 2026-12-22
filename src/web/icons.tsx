@@ -38,6 +38,23 @@ export function ArrowRightIcon(props: IconProps) {
   )
 }
 
+/** 單一方向的 chevron（< ／ >），用於分頁 */
+export function ChevronLeftIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M15 5l-7 7 7 7" />
+    </Icon>
+  )
+}
+
+export function ChevronRightIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M9 5l7 7-7 7" />
+    </Icon>
+  )
+}
+
 export function ExternalLinkIcon({ size = 16, ...props }: IconProps) {
   return (
     <Icon size={size} {...props}>

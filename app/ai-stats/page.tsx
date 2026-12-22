@@ -6,6 +6,7 @@ import { TrendChart } from '@/web/ai-stats-charts'
 import type { AiStatsView, Rate } from '@/core/ai-stats'
 import { AI_TASK } from '@/core/ai-task'
 import { formatDateTime } from '@/web/format'
+import { ChevronLeftIcon, ChevronRightIcon } from '@/web/icons'
 import { paginateRuns, formatRunCost, RUNS_PAGE_SIZE } from '@/web/ai-runs-view'
 import type { AiUsageSource, Severity } from '@/core/types'
 
@@ -211,7 +212,7 @@ export default async function AiStatsPage({
               <nav className="ai-stats-pager" aria-label="每次花費分頁">
                 {runsPage.page > 1 && (
                   <Link className="btn" href={`?page=${runsPage.page - 1}#runs`} aria-label="較新一頁" title="較新">
-                    ←
+                    <ChevronLeftIcon />
                   </Link>
                 )}
                 <span>
@@ -219,7 +220,7 @@ export default async function AiStatsPage({
                 </span>
                 {runsPage.page < runsPage.totalPages && (
                   <Link className="btn" href={`?page=${runsPage.page + 1}#runs`} aria-label="較舊一頁" title="較舊">
-                    →
+                    <ChevronRightIcon />
                   </Link>
                 )}
               </nav>
