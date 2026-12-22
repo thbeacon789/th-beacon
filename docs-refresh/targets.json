@@ -5,5 +5,12 @@
     "service": "trustnel-web",
     "secretEnv": "BEACON_SECRET_TRUSTNEL_WEB",
     "archiveDirs": ["docs/superpowers/archive/", "docs/archive/"]
+  },
+  {
+    "repo": "chatxbuy/chatxbuy",
+    "baseBranch": "main",
+    "service": "chatxbuy-api",
+    "secretEnv": "BEACON_SECRET_CHATXBUY_API",
+    "exclude": ["apps/chatxbuy-blog/content/", "docs/requirements/"]
   }
 ]
