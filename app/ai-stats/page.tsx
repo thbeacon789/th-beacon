@@ -210,16 +210,16 @@ export default async function AiStatsPage({
             {runsPage.totalPages > 1 && (
               <nav className="ai-stats-pager" aria-label="每次花費分頁">
                 {runsPage.page > 1 && (
-                  <Link className="btn" href={`?page=${runsPage.page - 1}#runs`}>
-                    較新
+                  <Link className="btn" href={`?page=${runsPage.page - 1}#runs`} aria-label="較新一頁" title="較新">
+                    ←
                   </Link>
                 )}
                 <span>
                   第 {runsPage.page}／{runsPage.totalPages} 頁，共 {stats.runs.length} 筆
                 </span>
                 {runsPage.page < runsPage.totalPages && (
-                  <Link className="btn" href={`?page=${runsPage.page + 1}#runs`}>
-                    較舊
+                  <Link className="btn" href={`?page=${runsPage.page + 1}#runs`} aria-label="較舊一頁" title="較舊">
+                    →
                   </Link>
                 )}
               </nav>
