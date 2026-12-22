@@ -220,6 +220,7 @@ input {
   background: transparent;
   border: 1px solid var(--line-strong);
   color: var(--lilac);
+  text-decoration: none; /* 以 <a>／<Link> 渲染的 .btn 不帶內文連結底線 */
   cursor: pointer;
   transition:
     background var(--dur) var(--ease),
