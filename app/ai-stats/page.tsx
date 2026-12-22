@@ -153,6 +153,30 @@ export default async function AiStatsPage({
             </div>
           </section>
 
+          <section className="ai-stats-section">
+            <h2>本月花費依來源</h2>
+            <div className="table-wrap">
+              <table className="ai-stats-table">
+                <thead>
+                  <tr>
+                    <th>來源</th>
+                    <th>金額</th>
+                    <th>未定價筆數</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(Object.keys(AI_TASK) as AiUsageSource[]).map((src) => (
+                    <tr key={src}>
+                      <td>{AI_TASK[src].label}</td>
+                      <td>{usd(stats.costBySource[src].costUsd)}</td>
+                      <td>{stats.costBySource[src].unpricedCount}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
           <section className="ai-stats-section" id="runs">
             <h2>每次花費</h2>
             {stats.runs.length === 0 ? (
@@ -201,30 +225,6 @@ export default async function AiStatsPage({
               </nav>
             )}
             <p className="hint">執行頻率為該任務的排程設定，手動觸發的也依此標示</p>
-          </section>
-
-          <section className="ai-stats-section">
-            <h2>本月花費依來源</h2>
-            <div className="table-wrap">
-              <table className="ai-stats-table">
-                <thead>
-                  <tr>
-                    <th>來源</th>
-                    <th>金額</th>
-                    <th>未定價筆數</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(Object.keys(AI_TASK) as AiUsageSource[]).map((src) => (
-                    <tr key={src}>
-                      <td>{AI_TASK[src].label}</td>
-                      <td>{usd(stats.costBySource[src].costUsd)}</td>
-                      <td>{stats.costBySource[src].unpricedCount}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
           </section>
         </>
       )}
