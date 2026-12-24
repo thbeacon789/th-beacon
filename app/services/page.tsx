@@ -1,5 +1,3 @@
-import Link from 'next/link'
-import { headers } from 'next/headers'
 import { requireUser } from '@/web/supabase-server'
 import { createServerStore } from '@/store/server'
 import { formatDateTime } from '@/web/format'
@@ -13,34 +11,12 @@ import {
 
 export const dynamic = 'force-dynamic'
 
-async function resolveOrigin(): Promise<string> {
-  const configured = process.env.APP_URL
-  if (configured !== undefined && configured !== '') return configured.replace(/\/$/, '')
-  const headerList = await headers()
-  const host = headerList.get('host')
-  if (host === null) return 'https://<你的 beacon 網域>'
-  const proto = headerList.get('x-forwarded-proto') ?? 'https'
-  return `${proto}://${host}`
-}
-
 export default async function ServicesPage() {
   // 與 requireUser 並行（理由同 app/page.tsx）
-  const [, services, origin] = await Promise.all([
+  const [, services] = await Promise.all([
     requireUser(),
     createServerStore().listRegisteredServices(),
-    resolveOrigin(),
   ])
-
-  const ciSnippet = `- name: Report heartbeat
-  if: always()          # 失敗也要送——沒送才代表 CI 死了
-  env:
-    BEACON_URL: ${origin}/api/heartbeat
-    BEACON_SERVICE: <服務名稱>
-    BEACON_SECRET: \${{ secrets.BEACON_SECRET }}
-  run: |
-    ./scripts/heartbeat-to-beacon.sh <心跳名稱> \\
-      "\${{ job.status == 'success' && 'pass' || 'fail' }}" \\
-      "\${{ github.server_url }}/\${{ github.repository }}/actions/runs/\${{ github.run_id }}"`
 
   return (
     <main className="reg-page">
@@ -50,57 +26,6 @@ export default async function ServicesPage() {
           登記服務、取得 HMAC 金鑰、登記心跳名稱。完成後把金鑰交給該專案的 CI 即可接入。
         </p>
       </div>
-
-      <section className="card reg-guide">
-        <h2>怎麼接：三步</h2>
-        <ol className="reg-steps">
-          <li>
-            <strong>登記服務</strong>
-            <span>
-              下方填服務名稱送出，會拿到一把 <code className="mono">BEACON_SECRET</code>。
-              <em>只顯示一次</em>，請立刻存進該專案 CI 的 secrets。
-            </span>
-          </li>
-          <li>
-            <strong>登記心跳名稱</strong>
-            <span>
-              心跳採登記制：<strong>沒先登記，CI 送過來一律 404</strong>。順序不能反。
-            </span>
-          </li>
-          <li>
-            <strong>CI 接線</strong>
-            <span>
-              把 <code className="mono">scripts/heartbeat-to-beacon.sh</code> 複製進該專案，
-              加上回報步驟（需要 <code className="mono">jq</code>、
-              <code className="mono">openssl</code>、<code className="mono">curl</code>）。
-            </span>
-          </li>
-        </ol>
-
-        <h3>GitHub Actions 範例</h3>
-        <pre className="reg-code">
-          <code>{ciSnippet}</code>
-        </pre>
-
-        <h3>先手動驗一次再交給排程</h3>
-        <pre className="reg-code">
-          <code>{`BEACON_URL=${origin}/api/heartbeat \\
-BEACON_SERVICE=<服務名稱> BEACON_SECRET=<金鑰> \\
-  ./scripts/heartbeat-to-beacon.sh <心跳名稱> pass`}</code>
-        </pre>
-
-        <ul className="reg-tips">
-          <li>
-            <strong>200</strong> = 通了　<strong>401</strong> = 金鑰錯，或 CI 機器時鐘偏移超過 5
-            分鐘　<strong>404</strong> = 心跳名稱沒登記或拼錯
-          </li>
-          <li>
-            心跳只回答「有沒有跑」。測試失敗的細節要另外送{' '}
-            <code className="mono">/api/ingest</code>（見{' '}
-            <Link href="/docs">API 文件</Link>）。
-          </li>
-        </ul>
-      </section>
 
       <section className="card">
         <h2>登記新服務</h2>

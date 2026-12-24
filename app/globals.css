@@ -1234,7 +1234,7 @@ tr.is-closed .badge {
    服務登記頁 /services
    ============================================================ */
 
-/* 頁首、接入說明、登記表單、服務列表各自成塊，塊與塊之間留明確間距 */
+/* 頁首、登記表單、服務列表各自成塊，塊與塊之間留明確間距 */
 .reg-page {
   display: grid;
   gap: var(--space-6);
@@ -1249,74 +1249,6 @@ tr.is-closed .badge {
   margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) 0;
   padding: var(--space-3) var(--space-4);
   background: var(--band);
-}
-
-.reg-guide h2,
-.reg-guide h3 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-weight: 400;
-  letter-spacing: 0.02em;
-}
-/* 卡片內的小節標題（接入說明的 h3、服務卡片的 h4）共用同一個樣子：
-   金色＋左側色條。層級靠「標題帶 > 色條小節 > 內文」三階區分，不靠字級微差。 */
-.reg-guide h3,
-.reg-section-title {
-  padding-left: var(--space-2);
-  border-left: 3px solid var(--gold);
-  color: var(--gold);
-  font-family: var(--font-display);
-  font-size: 0.95rem;
-  font-weight: 400;
-  line-height: 1.3;
-  letter-spacing: 0.03em;
-}
-/* 小節之間的距離要明顯大於小節內部（space-3），否則分不出哪些東西是一組 */
-.reg-guide h3 {
-  margin-top: var(--space-4);
-  padding-top: 0;
-}
-.reg-guide .reg-tips {
-  margin-top: var(--space-3);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--line);
-}
-
-.reg-steps {
-  display: grid;
-  gap: var(--space-3);
-  margin: 0;
-  padding-left: var(--space-5);
-}
-.reg-steps li {
-  display: grid;
-  gap: var(--space-1);
-}
-.reg-steps strong {
-  color: var(--gold);
-}
-.reg-steps span {
-  color: var(--fg-muted);
-  font-size: 0.9rem;
-}
-.reg-steps em {
-  color: var(--yellow);
-  font-style: normal;
-}
-
-/* 說明區的程式碼片段比一般 <pre> 更常需要整段複製，故不設高度上限截斷 */
-.reg-code {
-  max-height: none;
-  white-space: pre;
-}
-
-.reg-tips {
-  display: grid;
-  gap: var(--space-2);
-  margin: var(--space-2) 0 0;
-  padding-left: var(--space-5);
-  color: var(--fg-muted);
-  font-size: 0.9rem;
 }
 
 /* --- 表單 --- */
@@ -1473,11 +1405,20 @@ tr.is-closed .badge {
   padding-top: var(--space-5);
   border-top: 1px solid var(--line);
 }
+/* 小節標題：金色＋左側色條。層級靠「標題帶 > 色條小節 > 內文」三階區分 */
 .reg-section-title {
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
   margin: 0;
+  padding-left: var(--space-2);
+  border-left: 3px solid var(--gold);
+  color: var(--gold);
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 400;
+  line-height: 1.3;
+  letter-spacing: 0.03em;
 }
 .reg-section-title .hint {
   font-size: 0.8rem;

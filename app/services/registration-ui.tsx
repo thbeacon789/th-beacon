@@ -232,7 +232,7 @@ export function RegisterServiceForm() {
           hint={
             state.heartbeatNames.length === 0
               ? '請把金鑰存進該專案 CI 的 secrets（BEACON_SECRET）。接心跳前記得先在下方登記心跳名稱。'
-              : '請把金鑰存進該專案 CI 的 secrets（BEACON_SECRET），接著照下方的接入步驟設定 CI。'
+              : '請把金鑰存進該專案 CI 的 secrets（BEACON_SECRET），接著照 API 文件（/docs）設定 CI。'
           }
         />
       )}
