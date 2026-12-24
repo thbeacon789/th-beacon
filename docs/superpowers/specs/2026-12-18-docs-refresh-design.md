@@ -192,7 +192,7 @@ Prompt 放在獨立檔案 `scripts/docs-refresh-prompt.md`，腳本讀入後附�
 
 ## 7. 設定需求（由使用者完成；狀態為 2026-12-18 核對）
 
-1. **GitHub environment `docs-refresh`**（`thbeacon789/th-beacon`），限定只有 `main` 分支可部署。內含：secret `AI_FIX_APP_PRIVATE_KEY`（沿用 ai-fix 的同一個 GitHub App 的私鑰）、variable `AI_FIX_APP_CLIENT_ID`（App 的 Client ID，不是機密，故存 variable，workflow 以 `vars.` 讀取）。**狀態：已完成**（environment、variable、secret、分支限制皆以 `gh` 核對）。
+1. **GitHub environment `docs-refresh`**（`thbeacon789/th-beacon`），限定只有 `main` 分支可部署。內含：secret `DOCS_REFRESH_APP_PRIVATE_KEY`（docs-refresh 專屬 GitHub App 的私鑰；該 App 由 `chatxbuy` organization 擁有，與 ai-fix 的 `trustnel-ai-fix` 分開，2026-12-24 決定）、variable `DOCS_REFRESH_APP_CLIENT_ID`（App 的 Client ID，不是機密，故存 variable，workflow 以 `vars.` 讀取）。**狀態：已完成**（environment、variable、secret、分支限制皆以 `gh` 核對）。
 2. **App 安裝到各目標 repo**（初版只有 `trustnel/trustnel`），權限含 contents 與 pull requests 的寫入。workflow 以 `actions/create-github-app-token` 的 `owner`＋`repositories` 限定單一目標 repo；commit 作者為 `<app-slug>[bot]` 的 noreply 地址（取得方式同 Android workflow 的 `Resolve bot user id` step）。**狀態：使用者回報已安裝到 `trustnel/trustnel`，未獨立核對。**
 3. **專屬的 Anthropic federation rule**：subject 恰為 `repo:thbeacon789/th-beacon:environment:docs-refresh`，rule ID 存在 `docs-refresh` environment 的 variable `ANTHROPIC_FEDERATION_RULE_ID`，覆蓋同名的 repo 層 variable（那個屬於 `security-scan`）。另三個 `ANTHROPIC_ORGANIZATION_ID`／`ANTHROPIC_SERVICE_ACCOUNT_ID`／`ANTHROPIC_WORKSPACE_ID` 與 `BEACON_URL` 為 repo 層 variable，各服務的 HMAC 金鑰（如 `BEACON_SECRET_TRUSTNEL_WEB`）為 repo 層 secret。**狀態：variable 已設（以 `gh` 核對）；rule 本身在 Anthropic 端的設定未獨立核對。**
 4. **在 `/services` 為各目標服務登記心跳名稱 `docs-refresh`**（間隔 7 天、寬限 1 天）。心跳對應：`failed`／無 STATUS → fail；`pr_opened`／`no_change`／`skipped`／`ready` → pass（有跑到就算存活）。**狀態：未完成。**

@@ -1675,9 +1675,9 @@ describe('docs-refresh 目標清單與 workflow', () => {
   })
 
   it('App client id 讀 vars、不讀 secrets；私鑰讀 secrets', () => {
-    expect(WF).toMatch(/client-id:\s*\$\{\{\s*vars\.AI_FIX_APP_CLIENT_ID\s*\}\}/)
-    expect(WF).not.toContain('secrets.AI_FIX_APP_CLIENT_ID')
-    expect(WF).toMatch(/private-key:\s*\$\{\{\s*secrets\.AI_FIX_APP_PRIVATE_KEY\s*\}\}/)
+    expect(WF).toMatch(/client-id:\s*\$\{\{\s*vars\.DOCS_REFRESH_APP_CLIENT_ID\s*\}\}/)
+    expect(WF).not.toContain('secrets.DOCS_REFRESH_APP_CLIENT_ID')
+    expect(WF).toMatch(/private-key:\s*\$\{\{\s*secrets\.DOCS_REFRESH_APP_PRIVATE_KEY\s*\}\}/)
   })
 
   it('權限在 job 層級：targets 只有 contents: read；refresh 有 contents: read 與 id-token: write；頂層不宣告 permissions', () => {
