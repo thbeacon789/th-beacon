@@ -1258,10 +1258,28 @@ tr.is-closed .badge {
   font-weight: 400;
   letter-spacing: 0.02em;
 }
-.reg-guide h3 {
-  margin-top: var(--space-3);
-  font-size: 0.95rem;
+/* 卡片內的小節標題（接入說明的 h3、服務卡片的 h4）共用同一個樣子：
+   金色＋左側色條。層級靠「標題帶 > 色條小節 > 內文」三階區分，不靠字級微差。 */
+.reg-guide h3,
+.reg-section-title {
+  padding-left: var(--space-2);
+  border-left: 3px solid var(--gold);
   color: var(--gold);
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 400;
+  line-height: 1.3;
+  letter-spacing: 0.03em;
+}
+/* 小節之間的距離要明顯大於小節內部（space-3），否則分不出哪些東西是一組 */
+.reg-guide h3 {
+  margin-top: var(--space-4);
+  padding-top: 0;
+}
+.reg-guide .reg-tips {
+  margin-top: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
 }
 
 .reg-steps {
@@ -1316,6 +1334,10 @@ tr.is-closed .badge {
 }
 .reg-form > button {
   justify-self: start;
+}
+/* 登記新服務：欄位之間（space-5）要比欄位內 label／input／hint（space-1）鬆得多 */
+.reg-block > .reg-form {
+  gap: var(--space-5);
 }
 /* 主要動作＋取消並排，按鈕依內容寬度 */
 .reg-actions {
@@ -1446,16 +1468,16 @@ tr.is-closed .badge {
   display: grid;
   gap: var(--space-3);
 }
+/* 小節之間用實線＋較大間距切開；小節內部維持 space-3 */
+.reg-section + .reg-section {
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--line);
+}
 .reg-section-title {
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
   margin: 0;
-  color: var(--fg);
-  font-family: var(--font-ui);
-  font-size: 0.8rem;
-  font-weight: 400;
-  letter-spacing: 0.08em;
 }
 .reg-section-title .hint {
   font-size: 0.8rem;
@@ -1535,13 +1557,19 @@ tr.is-closed .badge {
   border: none;
 }
 
+/* 「已登記的服務」是頁面層級的分段，底下才是一張張服務卡片：
+   用粗底線把它跟卡片自己的標題帶區分開 */
+.reg-list > .card-head {
+  padding-bottom: var(--space-3);
+  border-bottom: 2px solid var(--line-strong);
+}
 .reg-service-list {
   display: grid;
-  gap: var(--space-5);
+  gap: var(--space-6);
 }
 .reg-service {
   display: grid;
-  gap: var(--space-4);
+  gap: var(--space-5);
   padding: var(--space-4);
   background: var(--panel);
   border: 1px solid var(--line-strong);
