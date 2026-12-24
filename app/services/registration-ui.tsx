@@ -208,8 +208,14 @@ export function RegisterServiceForm() {
               </div>
             ))}
             {rowIds.length < HEARTBEATS_MAX && (
-              <button type="button" className="reg-row-add" onClick={addRow}>
-                + 新增心跳
+              <button
+                type="button"
+                className="reg-row-add"
+                onClick={addRow}
+                aria-label="新增心跳"
+                title="新增心跳"
+              >
+                +
               </button>
             )}
           </div>

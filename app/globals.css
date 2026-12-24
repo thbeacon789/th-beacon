@@ -1409,8 +1409,12 @@ tr.is-closed .badge {
   padding: var(--space-1) var(--space-2);
   font-size: 0.8rem;
 }
-.reg-row-add {
+.reg-form .reg-row-add {
   justify-self: start;
+  min-width: 2.5rem;
+  padding: var(--space-2);
+  font-size: 1.1rem;
+  line-height: 1;
 }
 
 .reg-errors {
