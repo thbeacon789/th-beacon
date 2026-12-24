@@ -9,6 +9,7 @@ import {
   validateServiceDescription,
   validateOwnerDiscordIds,
   validateHeartbeatRegistration,
+  validateHeartbeatRegistrations,
 } from '@/core/registration'
 import { isUuid } from '@/web/queries'
 
@@ -17,7 +18,7 @@ export type RegistrationState =
   | { status: 'error'; errors: string[] }
   // secret 只在這一刻存在於畫面上：DB 存的是明文，但頁面刻意不再回讀，
   // 忘了就走 rotate 換一把，避免金鑰長期停留在任何人的瀏覽器分頁裡。
-  | { status: 'created'; serviceName: string; heartbeatName: string | null; secret: string }
+  | { status: 'created'; serviceName: string; heartbeatNames: string[]; secret: string }
   | { status: 'rotated'; serviceName: string; secret: string }
   | { status: 'description-updated'; serviceName: string }
   | { status: 'owner-updated'; serviceName: string }
@@ -32,8 +33,12 @@ function field(form: FormData, name: string): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+function fields(form: FormData, name: string): string[] {
+  return form.getAll(name).map((value) => (typeof value === 'string' ? value.trim() : ''))
+}
+
 /**
- * 建立服務，並可選擇同時登記第一個心跳。
+ * 建立服務，並可選擇同時登記一或多個心跳（表單每列心跳送同名欄位，依序對齊）。
  * 兩者合併成一次操作是刻意的——分兩步最常見的失誤就是建完服務忘了登記心跳，
  * CI 接上去只會一直收 404。
  */
@@ -49,12 +54,16 @@ export async function registerServiceAction(
     ownerDiscordIds: field(form, 'ownerDiscordIds'),
   })
   const wantsHeartbeat = field(form, 'withHeartbeat') === 'on'
+  const intervals = fields(form, 'intervalSeconds')
+  const graces = fields(form, 'graceSeconds')
   const heartbeatInput = wantsHeartbeat
-    ? validateHeartbeatRegistration({
-        name: field(form, 'heartbeatName'),
-        intervalSeconds: field(form, 'intervalSeconds'),
-        graceSeconds: field(form, 'graceSeconds'),
-      })
+    ? validateHeartbeatRegistrations(
+        fields(form, 'heartbeatName').map((name, index) => ({
+          name,
+          intervalSeconds: intervals[index],
+          graceSeconds: graces[index],
+        })),
+      )
     : null
 
   // 先處理服務名稱失敗，順道把心跳的錯誤一起帶上——使用者一次看完所有問題，
@@ -84,23 +93,28 @@ export async function registerServiceAction(
     return { status: 'error', errors: [`服務名稱「${serviceInput.value.name}」已經存在`] }
   }
 
-  let heartbeatName: string | null = null
+  const heartbeatNames: string[] = []
   if (heartbeatInput !== null && heartbeatInput.ok) {
-    const heartbeat = await store.createHeartbeat(service.id, heartbeatInput.value)
-    // 服務已經建起來了，心跳這步失敗不該把整筆吞掉——回報部分成功，讓使用者補登記。
-    if (heartbeat === null) {
-      revalidatePath('/services')
-      return {
-        status: 'error',
-        errors: [`服務已建立，但心跳名稱「${heartbeatInput.value.name}」重複，請在下方單獨登記`],
+    // 逐個寫入：數量有上限（HEARTBEATS_MAX），且同批重複名稱已在驗證時擋掉，
+    // 新服務底下不會有既有心跳，這裡的 null 實務上不會發生，僅作防禦。
+    for (const input of heartbeatInput.value) {
+      const heartbeat = await store.createHeartbeat(service.id, input)
+      // 服務已經建起來了，心跳這步失敗不該把整筆吞掉——回報部分成功，讓使用者補登記。
+      if (heartbeat === null) {
+        revalidatePath('/services')
+        revalidatePath('/')
+        return {
+          status: 'error',
+          errors: [`服務已建立，但心跳名稱「${input.name}」重複，請在下方單獨登記`],
+        }
       }
+      heartbeatNames.push(heartbeat.name)
     }
-    heartbeatName = heartbeat.name
   }
 
   revalidatePath('/services')
   revalidatePath('/')
-  return { status: 'created', serviceName: service.name, heartbeatName, secret }
+  return { status: 'created', serviceName: service.name, heartbeatNames, secret }
 }
 
 /** 對既有服務補登記心跳 */

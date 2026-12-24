@@ -1,6 +1,6 @@
 'use client'
 
-import { useActionState, useState } from 'react'
+import { useActionState, useRef, useState } from 'react'
 import { SubmitButton } from '@/web/submit-button'
 import {
   INTERVAL_MIN,
@@ -9,6 +9,7 @@ import {
   GRACE_MAX,
   NAME_PATTERN_SOURCE,
   DESCRIPTION_MAX,
+  HEARTBEATS_MAX,
 } from '@/core/registration'
 import {
   registerServiceAction,
@@ -127,6 +128,12 @@ function SecretPanel({ secret, title, hint }: { secret: string; title: string; h
 export function RegisterServiceForm() {
   const [state, action] = useActionState(registerServiceAction, IDLE)
   const [withHeartbeat, setWithHeartbeat] = useState(true)
+  // 每列心跳只需要一個穩定的 key：欄位本身是 uncontrolled，移除中間一列時
+  // 其餘列的輸入值靠 key 留在原本的 DOM 節點上，不能用 index 當 key。
+  const nextRowId = useRef(1)
+  const [rowIds, setRowIds] = useState([0])
+  const addRow = () => setRowIds((ids) => [...ids, nextRowId.current++])
+  const removeRow = (id: number) => setRowIds((ids) => ids.filter((rowId) => rowId !== id))
 
   return (
     <div className="reg-block">
@@ -172,12 +179,39 @@ export function RegisterServiceForm() {
             checked={withHeartbeat}
             onChange={(event) => setWithHeartbeat(event.target.checked)}
           />
-          同時登記一個心跳（建議：沒登記心跳的話 CI 回報會收 404）
+          同時登記心跳（建議：沒登記心跳的話 CI 回報會收 404）
         </label>
 
         {withHeartbeat && (
           <div className="reg-nested">
-            <HeartbeatFields required={withHeartbeat} showHints />
+            {rowIds.map((id, index) => (
+              <div
+                key={id}
+                className="reg-heartbeat-row"
+                role="group"
+                aria-label={`心跳 ${index + 1}`}
+              >
+                <div className="reg-heartbeat-head">
+                  <span>心跳 {index + 1}</span>
+                  {rowIds.length > 1 && (
+                    <button
+                      type="button"
+                      className="reg-row-remove"
+                      onClick={() => removeRow(id)}
+                      aria-label={`移除心跳 ${index + 1}`}
+                    >
+                      移除
+                    </button>
+                  )}
+                </div>
+                <HeartbeatFields required showHints={index === 0} />
+              </div>
+            ))}
+            {rowIds.length < HEARTBEATS_MAX && (
+              <button type="button" className="reg-row-add" onClick={addRow}>
+                + 新增心跳
+              </button>
+            )}
           </div>
         )}
 
@@ -188,9 +222,9 @@ export function RegisterServiceForm() {
       {state.status === 'created' && (
         <SecretPanel
           secret={state.secret}
-          title={`「${state.serviceName}」已登記${state.heartbeatName === null ? '' : `，心跳「${state.heartbeatName}」已就緒`}`}
+          title={`「${state.serviceName}」已登記${state.heartbeatNames.length === 0 ? '' : `，心跳${state.heartbeatNames.map((name) => `「${name}」`).join('、')}已就緒`}`}
           hint={
-            state.heartbeatName === null
+            state.heartbeatNames.length === 0
               ? '請把金鑰存進該專案 CI 的 secrets（BEACON_SECRET）。接心跳前記得先在下方登記心跳名稱。'
               : '請把金鑰存進該專案 CI 的 secrets（BEACON_SECRET），接著照下方的接入步驟設定 CI。'
           }

@@ -1388,6 +1388,31 @@ tr.is-closed .badge {
   border-left: 2px solid var(--line-strong);
 }
 
+/* 登記服務時的多列心跳：每列一組，標題右側放移除 */
+.reg-heartbeat-row {
+  display: grid;
+  gap: var(--space-3);
+}
+.reg-heartbeat-row + .reg-heartbeat-row {
+  padding-top: var(--space-3);
+  border-top: 1px dashed var(--line-strong);
+}
+.reg-heartbeat-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--gold);
+  font-size: 0.85rem;
+}
+.reg-form .reg-row-remove {
+  min-height: 0;
+  padding: var(--space-1) var(--space-2);
+  font-size: 0.8rem;
+}
+.reg-row-add {
+  justify-self: start;
+}
+
 .reg-errors {
   display: grid;
   gap: var(--space-1);

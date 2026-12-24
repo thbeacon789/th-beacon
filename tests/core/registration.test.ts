@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest'
 import {
   validateServiceRegistration,
   validateHeartbeatRegistration,
+  validateHeartbeatRegistrations,
+  HEARTBEATS_MAX,
   validateServiceDescription,
   validateOwnerDiscordIds,
   DESCRIPTION_MAX,
@@ -115,6 +117,52 @@ describe('validateHeartbeatRegistration', () => {
     })
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.errors).toHaveLength(3)
+  })
+})
+
+describe('validateHeartbeatRegistrations（登記服務時一次多個心跳）', () => {
+  const row = (name: string) => ({ name, intervalSeconds: '86400', graceSeconds: '3600' })
+
+  it('全部合法時依序回傳', () => {
+    const result = validateHeartbeatRegistrations([row('daily-test'), row('nightly-e2e')])
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.value.map((hb) => hb.name)).toEqual(['daily-test', 'nightly-e2e'])
+  })
+
+  it('空清單視為錯誤（勾了要登記就至少要一個）', () => {
+    expect(validateHeartbeatRegistrations([]).ok).toBe(false)
+  })
+
+  it('只有一個時錯誤訊息不加序號前綴', () => {
+    const result = validateHeartbeatRegistrations([row('BAD_NAME')])
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.errors.every((error) => !error.startsWith('心跳 1'))).toBe(true)
+  })
+
+  it('多個時錯誤訊息標明是第幾個，且一次回報所有列的錯誤', () => {
+    const result = validateHeartbeatRegistrations([
+      row('daily-test'),
+      { name: 'BAD_NAME', intervalSeconds: '0', graceSeconds: '3600' },
+      { name: 'ok-name', intervalSeconds: '86400', graceSeconds: '-1' },
+    ])
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.errors).toHaveLength(3)
+      expect(result.errors.filter((error) => error.startsWith('心跳 2：'))).toHaveLength(2)
+      expect(result.errors.filter((error) => error.startsWith('心跳 3：'))).toHaveLength(1)
+    }
+  })
+
+  it('拒絕同一批內重複的名稱', () => {
+    const result = validateHeartbeatRegistrations([row('daily-test'), row('daily-test')])
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.errors).toEqual(['心跳名稱「daily-test」重複'])
+  })
+
+  it('拒絕超過上限的數量', () => {
+    const rows = Array.from({ length: HEARTBEATS_MAX + 1 }, (_, i) => row(`hb-${i}`))
+    expect(validateHeartbeatRegistrations(rows).ok).toBe(false)
+    expect(validateHeartbeatRegistrations(rows.slice(0, HEARTBEATS_MAX)).ok).toBe(true)
   })
 })
 

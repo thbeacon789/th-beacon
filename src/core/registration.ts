@@ -162,3 +162,43 @@ export function validateHeartbeatRegistration(
   }
   return { ok: true, value: { name, intervalSeconds, graceSeconds } }
 }
+
+/** 登記服務時一次可同時登記的心跳數上限——擋掉手滑，也讓 action 的連續寫入有界。 */
+export const HEARTBEATS_MAX = 10
+
+/**
+ * 登記服務時的多個心跳。逐列驗證並一次回報所有錯誤；多於一列時訊息標明第幾列，
+ * 否則使用者分不出是哪一列的「回報間隔」出錯。同批重複名稱在這裡先擋——
+ * 交給 DB unique 約束的話，前幾個已寫入、後面才失敗，會留下半套結果。
+ */
+export function validateHeartbeatRegistrations(
+  inputs: Record<string, unknown>[],
+): ValidationResult<HeartbeatRegistrationInput[]> {
+  if (inputs.length === 0) return { ok: false, errors: ['至少需要一個心跳'] }
+  if (inputs.length > HEARTBEATS_MAX) {
+    return { ok: false, errors: [`一次最多登記 ${HEARTBEATS_MAX} 個心跳`] }
+  }
+
+  const errors: string[] = []
+  const values: HeartbeatRegistrationInput[] = []
+  inputs.forEach((input, index) => {
+    const result = validateHeartbeatRegistration(input)
+    if (result.ok) {
+      values.push(result.value)
+      return
+    }
+    const prefix = inputs.length > 1 ? `心跳 ${index + 1}：` : ''
+    errors.push(...result.errors.map((error) => `${prefix}${error}`))
+  })
+
+  const seen = new Set<string>()
+  const duplicated = new Set<string>()
+  for (const { name } of values) {
+    if (seen.has(name)) duplicated.add(name)
+    seen.add(name)
+  }
+  for (const name of duplicated) errors.push(`心跳名稱「${name}」重複`)
+
+  if (errors.length > 0) return { ok: false, errors }
+  return { ok: true, value: values }
+}
