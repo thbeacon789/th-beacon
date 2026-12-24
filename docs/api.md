@@ -98,7 +98,7 @@ signature = "sha256=" + hex(HMAC_SHA256(secret, timestamp + "." + rawBody))
 
 ingest 用來推**服務執行期的錯誤**（例如外部 API 呼叫失敗、背景工作炸掉）。**CI 測試結果請走 §3 的 `/api/heartbeat`**——heartbeat 的 fail 已會建 `test_failure` issue 並告警；兩邊都推會因 fingerprint 算法不同而長出兩筆 issue、發兩次告警。
 
-現成 script：`scripts/report-to-beacon.sh`（第 3 參數為 `errorType`，省略時為 `test_failure`，為相容舊用法保留）
+現成 script：`scripts/report-to-beacon.sh`（第 3 參數為 `errorType`，省略時為 `test_failure`，為相容舊用法保留；第 4 參數 `summary` 選填，寫入 `metadata.summary`，Discord 通知顯示為「失敗摘要」）
 
 ```bash
 BEACON_URL=https://th-beacon.vercel.app/api/ingest \
