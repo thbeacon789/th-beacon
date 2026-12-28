@@ -1506,12 +1506,9 @@ tr.is-closed .badge {
 }
 .reg-service-list {
   display: grid;
-  gap: var(--space-6);
+  gap: var(--space-3);
 }
 .reg-service {
-  display: grid;
-  gap: var(--space-5);
-  padding: var(--space-4);
   background: var(--panel);
   border: 1px solid var(--line-strong);
 }
@@ -1520,19 +1517,26 @@ tr.is-closed .badge {
   flex-wrap: wrap;
   gap: var(--space-3);
   align-items: center;
-  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) 0;
   padding: var(--space-3) var(--space-4);
   background: var(--band);
 }
+/* 排版放在內層：details 的內容由瀏覽器另包一層，grid 直接設在 details 上不會生效 */
+.reg-service-body {
+  display: grid;
+  gap: var(--space-5);
+  padding: var(--space-4);
+}
 .reg-service-head h3 {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--gold);
   font-size: 1.05rem;
 }
 .reg-rotate {
   display: grid;
   gap: var(--space-2);
-  margin-left: auto;
+  justify-items: start;
 }
 
 .btn-danger {
@@ -1553,9 +1557,6 @@ tr.is-closed .badge {
   .reg-form-inline input {
     width: 100%;
     max-width: none;
-  }
-  .reg-rotate {
-    margin-left: 0;
   }
 }
 
@@ -1858,14 +1859,17 @@ tr.is-closed .badge {
   padding: var(--space-4);
 }
 /* flex 會吃掉 summary 原生三角形，改用與 icon 同線寬的直角箭頭 */
-summary.security-group-head {
+summary.security-group-head,
+summary.reg-service-head {
   cursor: pointer;
   list-style: none;
 }
-summary.security-group-head::-webkit-details-marker {
+summary.security-group-head::-webkit-details-marker,
+summary.reg-service-head::-webkit-details-marker {
   display: none;
 }
-summary.security-group-head::after {
+summary.security-group-head::after,
+summary.reg-service-head::after {
   content: '';
   width: 0.55rem;
   height: 0.55rem;
@@ -1875,10 +1879,12 @@ summary.security-group-head::after {
   transform: rotate(-45deg);
   transition: transform var(--dur) var(--ease);
 }
-[open] > summary.security-group-head::after {
+[open] > summary.security-group-head::after,
+[open] > summary.reg-service-head::after {
   transform: rotate(45deg);
 }
-summary.security-group-head:hover {
+summary.security-group-head:hover,
+summary.reg-service-head:hover {
   background: color-mix(in srgb, var(--lilac) 14%, var(--band));
 }
 .security-group-high > summary.security-group-head:hover {
