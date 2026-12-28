@@ -193,7 +193,7 @@ beacon_post() { # $1=路徑 $2=body
   printf '%s' "$2" >"$f"
   ts="$(date +%s)"
   # 金鑰走環境變數給 perl，不進 argv
-  sig="$(printf '%s.%s' "$ts" "$2" | perl -MDigest::SHA=hmac_sha256_hex -0777 -ne 'print hmac_sha256_hex($_, $ENV{BEACON_SECRET})' 2>/dev/null)"
+  sig="$(printf '%s.%s' "$ts" "$2" | perl -MDigest::SHA=hmac_sha256_hex -0777 -ne 'BEGIN{binmode STDIN} print hmac_sha256_hex($_, $ENV{BEACON_SECRET})' 2>/dev/null)"
   if [ -z "$sig" ]; then echo "ai-fix: warning: cannot sign beacon report for $1"; return 0; fi
   code="$(curl -sS --max-time 10 -X POST "${BEACON_BASE_URL%/}$1" \
     -H 'Content-Type: application/json' \

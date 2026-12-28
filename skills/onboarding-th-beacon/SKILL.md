@@ -94,7 +94,7 @@ th-beacon 是集中式監控平台，線上網址 **`https://th-beacon.vercel.ap
 - 要記錄 AI 花費時，diagnose 步驟另設 `BEACON_AI_USAGE_URL`（＋同一組 `BEACON_SERVICE`／`BEACON_SECRET`）；不設則不回報，不影響診斷。
 - `job.status` 為 `cancelled` 時會送出 fail。這是刻意的：nightly 被取消就代表沒有測試結果，需要人看。
 - 回報 step 失敗會讓整個 job 變紅，這也是刻意的：接線出錯必須看得見。
-- ubuntu runner 預設就有 `jq`、`openssl`、`curl`。
+- ubuntu runner 預設就有 `jq`、`perl`（含 `Digest::SHA`，簽章用）、`curl`。
 
 ## AI 修復 PR（選用）
 

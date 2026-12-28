@@ -26,7 +26,7 @@ awk -v v="$COST" 'BEGIN { exit (v + 0 < 1000000) ? 0 : 1 }' || skip "costUsd 超
 TS="$(date +%s)"
 BODY="$(jq -cn --arg s "$SOURCE" --arg c "$COST" '{source:$s, costUsd:($c|tonumber)}')" || skip "無法組 payload"
 # 金鑰走環境變數給 perl，不進 argv
-SIG="$(printf '%s.%s' "$TS" "$BODY" | perl -MDigest::SHA=hmac_sha256_hex -0777 -ne 'print hmac_sha256_hex($_, $ENV{BEACON_SECRET})' 2>/dev/null)" || SIG=""
+SIG="$(printf '%s.%s' "$TS" "$BODY" | perl -MDigest::SHA=hmac_sha256_hex -0777 -ne 'BEGIN{binmode STDIN} print hmac_sha256_hex($_, $ENV{BEACON_SECRET})' 2>/dev/null)" || SIG=""
 [ -n "$SIG" ] || skip "無法簽章"
 
 if ! curl -sS --fail-with-body --max-time 10 -X POST "$BEACON_URL" \

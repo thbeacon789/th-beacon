@@ -24,7 +24,7 @@ skip() { echo "docs-pr：略過回報（$1）" >&2; exit 0; }
 TS="$(date +%s)"
 BODY="$(jq -cn --arg p "$PR_URL" --arg r "$RUN_URL" '{prUrl:$p} + (if $r == "" then {} else {runUrl:$r} end)')" || skip "無法組 payload"
 # 金鑰走環境變數給 perl，不進 argv
-SIG="$(printf '%s.%s' "$TS" "$BODY" | perl -MDigest::SHA=hmac_sha256_hex -0777 -ne 'print hmac_sha256_hex($_, $ENV{BEACON_SECRET})' 2>/dev/null)" || SIG=""
+SIG="$(printf '%s.%s' "$TS" "$BODY" | perl -MDigest::SHA=hmac_sha256_hex -0777 -ne 'BEGIN{binmode STDIN} print hmac_sha256_hex($_, $ENV{BEACON_SECRET})' 2>/dev/null)" || SIG=""
 [ -n "$SIG" ] || skip "無法簽章"
 
 # 只認 2xx：端點尚未部署時 proxy 會回 307（轉往登入頁），curl 不把 3xx 當失敗，須自行檢查狀態碼

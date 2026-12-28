@@ -111,7 +111,7 @@ BEACON_SERVICE=my-service BEACON_SECRET=xxx \
 ```bash
 TS="$(date +%s)"
 BODY='{"message":"payment provider request failed","errorType":"payment_error","level":"error"}'
-SIG="$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$BEACON_SECRET" -hex | sed 's/^.* //')"
+SIG="$(printf '%s.%s' "$TS" "$BODY" | BEACON_SECRET="$BEACON_SECRET" perl -MDigest::SHA=hmac_sha256_hex -0777 -ne 'BEGIN{binmode STDIN} print hmac_sha256_hex($_, $ENV{BEACON_SECRET})')"
 
 curl -sS --fail-with-body -X POST "$BEACON_URL" \
   -H "Content-Type: application/json" \
@@ -294,7 +294,7 @@ Authorization: Bearer ${CRON_SECRET}
 5. 先手動跑一次 curl 確認回 201/200，再交給排程
 6. （選用）CI 有 AI 修復 PR 流程者，開完 PR 後回報 `/api/ai-fix`（§8）。前提是 §3 的 heartbeat 已登記且該次失敗已建出 `test_failure` issue
 
-CI 端需要 `jq`、`openssl`、`curl`，且機器時鐘偏移不得超過 5 分鐘。
+CI 端需要 `jq`、`perl`（含內建模組 `Digest::SHA`，用來計算簽章）、`curl`，且機器時鐘偏移不得超過 5 分鐘。
 
 ### 常見接入失敗
 
@@ -386,7 +386,7 @@ bash scripts/diagnose-e2e-failure.sh android known-issues.md diagnosis.json e2e.
 ```bash
 TS="$(date +%s)"
 BODY='{"source":"ci_pr","model":"claude-sonnet-5-5","inputTokens":1234,"outputTokens":321}'
-SIG="$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$BEACON_SECRET" -hex | sed 's/^.* //')"
+SIG="$(printf '%s.%s' "$TS" "$BODY" | BEACON_SECRET="$BEACON_SECRET" perl -MDigest::SHA=hmac_sha256_hex -0777 -ne 'BEGIN{binmode STDIN} print hmac_sha256_hex($_, $ENV{BEACON_SECRET})')"
 
 curl -sS --fail-with-body -X POST https://th-beacon.vercel.app/api/ai-usage \
   -H "Content-Type: application/json" \
@@ -454,7 +454,7 @@ CI 在 E2E 失敗後若由 AI 嘗試修復（開 PR），把結果回報到對�
 ```bash
 TS="$(date +%s)"
 BODY='{"heartbeat":"android-e2e-prod","status":"pr_opened","prUrl":"https://github.com/o/r/pull/1","summary":"修正登入頁選擇器逾時","runUrl":"https://github.com/o/r/actions/runs/42"}'
-SIG="$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$BEACON_SECRET" -hex | sed 's/^.* //')"
+SIG="$(printf '%s.%s' "$TS" "$BODY" | BEACON_SECRET="$BEACON_SECRET" perl -MDigest::SHA=hmac_sha256_hex -0777 -ne 'BEGIN{binmode STDIN} print hmac_sha256_hex($_, $ENV{BEACON_SECRET})')"
 
 curl -sS --fail-with-body -X POST https://th-beacon.vercel.app/api/ai-fix \
   -H "Content-Type: application/json" \
@@ -619,7 +619,7 @@ payload **只送事實與 `ports`／`updates`／`logins` 三項判讀，加上 v
 ```bash
 TS="$(date +%s)"
 BODY="$(printf '%s' '{"scannedAt":"SCANNED_AT","kind":"hosted","checks":{"ports":{"status":"na","summary":""},"updates":{"status":"ok","summary":"無已知漏洞"},"logins":{"status":"na","summary":""}},"findings":[],"certs":[{"domain":"example.com","notAfter":"2027-01-18T00:00:00Z"}],"exposure":[]}' | sed "s/SCANNED_AT/$(date -u +%Y-%m-%dT%H:%M:%SZ)/")"
-SIG="$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$BEACON_SECRET" -hex | sed 's/^.* //')"
+SIG="$(printf '%s.%s' "$TS" "$BODY" | BEACON_SECRET="$BEACON_SECRET" perl -MDigest::SHA=hmac_sha256_hex -0777 -ne 'BEGIN{binmode STDIN} print hmac_sha256_hex($_, $ENV{BEACON_SECRET})')"
 
 curl -sS --fail-with-body -X POST https://th-beacon.vercel.app/api/security-scan \
   -H "Content-Type: application/json" \

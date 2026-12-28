@@ -30,7 +30,8 @@ BODY="$(jq -cn --arg n "$NAME" --arg s "$STATUS" --arg u "$RUN_URL" --arg m "$SU
    + (if $m == "" then {} else {summary:$m} end)
    + (if ($d.error | type) == "string" and $d.error != "" then {diagnosisError:$d.error} else {} end)
    + (if ($d.category | type) == "string" then {diagnosis:$d} else {} end)')"
-SIG="$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$BEACON_SECRET" -hex | sed 's/^.* //')"
+# 金鑰經環境變數交給 perl，不放在命令列參數（命令列參數會被同一台機器的其他帳號用 ps 看到）。
+SIG="$(printf '%s.%s' "$TS" "$BODY" | BEACON_SECRET="$BEACON_SECRET" perl -MDigest::SHA=hmac_sha256_hex -0777 -ne 'BEGIN{binmode STDIN} print hmac_sha256_hex($_, $ENV{BEACON_SECRET})')"
 
 curl -sS --fail-with-body -X POST "$BEACON_URL" \
   -H "Content-Type: application/json" \

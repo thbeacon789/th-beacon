@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -81,5 +82,38 @@ describe('heartbeat-to-beacon.sh', () => {
       now: new Date(),
     })
     expect(res).toEqual({ ok: true })
+  })
+
+  it('金鑰不出現在簽章指令的命令列參數，且不受 PERL_UNICODE 影響', async () => {
+    // PATH 最前面放 perl／openssl 的包裝器：記下收到的參數，再轉呼叫真的。
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'argv-spy-'))
+    const seen = path.join(bin, 'argv.txt')
+    for (const tool of ['perl', 'openssl']) {
+      const real = execSync(`command -v ${tool}`, { shell: '/bin/sh' }).toString().trim()
+      fs.writeFileSync(path.join(bin, tool), `#!/bin/sh\necho "${tool} $*" >> "${seen}"\nexec "${real}" "$@"\n`, { mode: 0o755 })
+    }
+    try {
+      const r = await runBash(SCRIPT, ['nightly', 'pass', 'http://run', '3 筆失敗 é'], {
+        ...env(),
+        PATH: `${bin}:${process.env.PATH ?? ''}`,
+        PERL_UNICODE: 'SD',
+      })
+      expect(r.code).toBe(0)
+      const argv = fs.readFileSync(seen, 'utf8')
+      expect(argv).toContain('perl ')
+      expect(argv).not.toContain('topsecret')
+      const req = server.requests[0]
+      expect(
+        verifyIngestSignature({
+          secret: 'topsecret',
+          rawBody: req.body,
+          timestamp: String(req.headers['x-beacon-timestamp']),
+          signature: String(req.headers['x-beacon-signature']),
+          now: new Date(),
+        }),
+      ).toEqual({ ok: true })
+    } finally {
+      fs.rmSync(bin, { recursive: true, force: true })
+    }
   })
 })

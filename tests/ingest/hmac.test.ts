@@ -67,8 +67,8 @@ describe('verifyIngestSignature', () => {
     ).toEqual({ ok: false, reason: 'signature_mismatch' })
   })
 
-  it('accepts a signature produced by the CI script openssl pipeline', () => {
-    // fixture 由 scripts/report-to-beacon.sh 相同的 openssl 指令產生：
+  it('accepts a signature produced outside Node (openssl pipeline)', () => {
+    // fixture 由 openssl 獨立算出（回報腳本現改用 perl Digest::SHA，結果相同；不要把金鑰放命令列的寫法用在正式環境）：
     // printf '%s.%s' 1785276000 '{"message":"fixture"}' | openssl dgst -sha256 -hmac fixture-secret -hex
     const result = verifyIngestSignature({
       secret: 'fixture-secret',

@@ -331,7 +331,11 @@ report_usage() {
     return 0
   fi
   ts="$(date +%s)"
-  sig="$(printf '%s.%s' "$ts" "$body" | openssl dgst -sha256 -hmac "$BEACON_SECRET" -hex 2>/dev/null | sed 's/^.* //')"
+  sig="$(printf '%s.%s' "$ts" "$body" | BEACON_SECRET="$BEACON_SECRET" perl -MDigest::SHA=hmac_sha256_hex -0777 -ne 'BEGIN{binmode STDIN} print hmac_sha256_hex($_, $ENV{BEACON_SECRET})' 2>/dev/null)" || sig=""
+  if [ -z "$sig" ]; then
+    echo "diagnose: usage report skipped (cannot sign: perl with Digest::SHA is required)"
+    return 0
+  fi
   code="$(curl -sS --max-time 10 -X POST "$BEACON_AI_USAGE_URL" \
     -H 'Content-Type: application/json' \
     -H "X-Beacon-Service: $BEACON_SERVICE" \
