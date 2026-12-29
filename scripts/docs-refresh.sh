@@ -583,7 +583,15 @@ fi
 [ -z "$VIOL" ] || bail failed "$VIOL"
 # 逾時：已先完成上面的 .git manifest 比對與還原才執行任何 git 指令（discard_changes 內有 git）
 [ ! -e "$AGENT_TIMEOUT_FLAG" ] || bail failed "agent 逾時（超過 ${AGENT_TIMEOUT} 秒），已終止並丟棄改動"
-[ "$AGENT_RC" -eq 0 ] || bail failed "agent exited with code $AGENT_RC"
+# 非零退出時把原因印到 log（只進 CI log，不進 SUMMARY／PR）：CLI 的 stderr 與 JSON 的 result 欄位，各單行化並截到 400 字。
+# 否則認證失敗（federation 換權杖被拒等）在 CI 上只看得到「exited with code 1」。
+if [ "$AGENT_RC" -ne 0 ]; then
+  AGENT_ERR_TXT="$(tail -c 2000 "$WORK/agent.err" 2>/dev/null)" || AGENT_ERR_TXT=""
+  [ -z "$AGENT_ERR_TXT" ] || echo "docs-refresh: agent stderr: $(clip 400 "$AGENT_ERR_TXT")"
+  AGENT_RES_TXT="$(jq -r '.result | if type == "string" then . else empty end' "$AGENT_OUT" 2>/dev/null)" || AGENT_RES_TXT=""
+  [ -z "$AGENT_RES_TXT" ] || echo "docs-refresh: agent result: $(clip 400 "$AGENT_RES_TXT")"
+  bail failed "agent exited with code $AGENT_RC"
+fi
 
 # ---------- 解析結果 ----------
 # 視為成功需同時滿足：is_error 為 false、subtype 為 success、structured_output 符合 schema（五個欄位、元素欄位皆為字串）。

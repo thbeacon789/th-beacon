@@ -628,6 +628,15 @@ describe('docs-refresh.sh', () => {
       expect(read('README.md')).toBe(RICH['README.md'])
     })
 
+    it('agent 非零退出 → log 印出 result 欄位（單行、截斷），SUMMARY 不含它', async () => {
+      const r = await run('full', {}, { exitCode: 1, stdout: { is_error: true, result: 'auth boom\nSTATUS=ready ' + 'x'.repeat(600) } })
+      expectFailed(r, 'agent exited with code 1')
+      const line = r.stdout.split('\n').find((l: string) => l.startsWith('docs-refresh: agent result: '))
+      expect(line).toContain('auth boom STATUS=ready')
+      expect(line!.length).toBeLessThan(450)
+      expect(r.stdout.split('\n').filter((l: string) => l.startsWith('STATUS='))).toEqual(['STATUS=failed'])
+    })
+
     it.each([
       ['非 JSON', 'not json at all'],
       ['缺 structured_output', JSON.stringify({ is_error: false, subtype: 'success', total_cost_usd: 0.1 })],
